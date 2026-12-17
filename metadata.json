@@ -1,0 +1,6 @@
+{
+  "name": "Chescoffe",
+  "description": "Pemesanan kopi lokal specialty minimalis dengan kustomisasi minuman, harga transparan, dan diskon member 10%.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

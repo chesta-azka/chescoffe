@@ -1,0 +1,15 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "courier_locations": {
+      ".read": false,
+      ".write": false,
+      "$orderCode": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'chestacoffe@gmail.com' || auth.token.email == 'chestacode@gmail.com')",
+        ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber() && (!newData.hasChild('heading') || newData.child('heading').isNumber())"
+      }
+    }
+  }
+}

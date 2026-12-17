@@ -1,0 +1,330 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Specialty coffee or beverage menu item displayed in the Chescoffe storefront.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Coffee", "Non-Coffee", "Literan"]
+        },
+        "base_price": {
+          "type": "number"
+        },
+        "image_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "is_available": {
+          "type": "boolean"
+        },
+        "is_featured": {
+          "type": "boolean"
+        },
+        "sort_order": {
+          "type": "number"
+        },
+        "allowed_temperatures": {
+          "type": "array"
+        },
+        "allowed_sugar_levels": {
+          "type": "array"
+        },
+        "addons": {
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "description",
+        "category",
+        "base_price",
+        "image_url",
+        "is_available",
+        "sort_order",
+        "allowed_temperatures",
+        "allowed_sugar_levels",
+        "addons",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global Chescoffe store operating status, hours, address, and delivery configuration.",
+      "type": "object",
+      "properties": {
+        "store_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "open_hour": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "close_hour": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "member_discount_rate": {
+          "type": "number"
+        },
+        "min_order_delivery": {
+          "type": "number"
+        },
+        "delivery_base_fee": {
+          "type": "number"
+        },
+        "delivery_per_km_fee": {
+          "type": "number"
+        },
+        "max_delivery_km": {
+          "type": "number"
+        },
+        "store_lat": {
+          "type": "number"
+        },
+        "store_lng": {
+          "type": "number"
+        },
+        "admin_whatsapp": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "announcement": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "store_name",
+        "tagline",
+        "is_open",
+        "open_hour",
+        "close_hour",
+        "address",
+        "member_discount_rate",
+        "min_order_delivery",
+        "delivery_base_fee",
+        "delivery_per_km_fee",
+        "max_delivery_km",
+        "store_lat",
+        "store_lng",
+        "updated_at"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer coffee order containing PII (name, phone, address) strictly isolated to owner and admin.",
+      "type": "object",
+      "properties": {
+        "order_code": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 20,
+          "pattern": "^(CHES|CHS)-[A-Z0-9]{4,10}$"
+        },
+        "user_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customer_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "customer_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customer_phone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24
+        },
+        "is_member": {
+          "type": "boolean"
+        },
+        "fulfillment_type": {
+          "type": "string",
+          "enum": ["pickup", "delivery"]
+        },
+        "delivery_address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "delivery_lat": {
+          "type": "number"
+        },
+        "delivery_lng": {
+          "type": "number"
+        },
+        "distance_km": {
+          "type": "number"
+        },
+        "item_count": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "member_discount_rate": {
+          "type": "number"
+        },
+        "member_discount_amount": {
+          "type": "number"
+        },
+        "delivery_fee": {
+          "type": "number"
+        },
+        "grand_total": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "MENUNGGU_PEMBAYARAN",
+            "PESANAN_MASUK",
+            "LAGI_DIPACK",
+            "SEDANG_DIRACIK",
+            "KURIR_JALAN",
+            "DIANTAR_KURIR",
+            "SELESAI",
+            "DIBATALKAN",
+            "pending_payment",
+            "confirmed",
+            "brewing",
+            "ready_for_pickup",
+            "on_delivery",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "payment_method": {
+          "type": "string",
+          "enum": ["qris", "cash", "ewallet"]
+        },
+        "payment_provider": {
+          "type": "string",
+          "enum": ["rbpay"]
+        },
+        "payment_reference": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "items_summary": {
+          "type": "array"
+        },
+        "paid_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "order_code",
+        "customer_uid",
+        "customer_name",
+        "customer_phone",
+        "is_member",
+        "fulfillment_type",
+        "delivery_address",
+        "item_count",
+        "subtotal",
+        "member_discount_rate",
+        "member_discount_amount",
+        "delivery_fee",
+        "grand_total",
+        "status",
+        "payment_method",
+        "items_summary",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator lookup document.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable Chescoffe beverage catalog managed exclusively by admins."
+    },
+    "/store_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Publicly readable Chescoffe store operating status (main) managed exclusively by admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer orders strictly isolated to the authenticated owner or admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role documents; read-only for self/admin, no client writes."
+    }
+  }
+}

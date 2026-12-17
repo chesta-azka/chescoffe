@@ -1,0 +1,437 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOrderCode(id) {
+      return isValidId(id) && id.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$');
+    }
+
+    // Admin helper: strictly checks verified Chescoffe admin email (plus trusted admins lookup)
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'chestacoffe@gmail.com' ||
+        request.auth.token.email == 'chestacode@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprint: Product
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name',
+          'slug',
+          'description',
+          'category',
+          'base_price',
+          'image_url',
+          'is_available',
+          'sort_order',
+          'allowed_temperatures',
+          'allowed_sugar_levels',
+          'addons',
+          'created_at',
+          'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'slug',
+          'description',
+          'category',
+          'base_price',
+          'image_url',
+          'is_available',
+          'is_featured',
+          'sort_order',
+          'allowed_temperatures',
+          'allowed_sugar_levels',
+          'addons',
+          'created_at',
+          'updated_at'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 && data.slug.matches('^[a-z0-9-]+$') &&
+        data.description is string && data.description.size() >= 4 && data.description.size() <= 300 &&
+        data.category in ['Coffee', 'Non-Coffee', 'Literan'] &&
+        data.base_price is number && data.base_price >= 0 && data.base_price <= 10000000 &&
+        data.image_url is string && data.image_url.size() >= 1 && data.image_url.size() <= 500 &&
+        data.is_available is bool &&
+        (!('is_featured' in data) || data.is_featured is bool) &&
+        data.sort_order is number && data.sort_order >= 0 && data.sort_order <= 10000 &&
+        data.allowed_temperatures is list && data.allowed_temperatures.size() >= 1 && data.allowed_temperatures.size() <= 4 &&
+        data.allowed_temperatures[0] is string &&
+        data.allowed_sugar_levels is list && data.allowed_sugar_levels.size() >= 1 && data.allowed_sugar_levels.size() <= 6 &&
+        data.allowed_sugar_levels[0] is string &&
+        data.addons is list && data.addons.size() <= 10 &&
+        (data.addons.size() == 0 || data.addons[0] is map) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    // Validation Blueprint: StoreSettings
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'store_name',
+          'tagline',
+          'is_open',
+          'open_hour',
+          'close_hour',
+          'address',
+          'member_discount_rate',
+          'min_order_delivery',
+          'delivery_base_fee',
+          'delivery_per_km_fee',
+          'max_delivery_km',
+          'store_lat',
+          'store_lng',
+          'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'store_name',
+          'tagline',
+          'is_open',
+          'open_hour',
+          'close_hour',
+          'address',
+          'member_discount_rate',
+          'min_order_delivery',
+          'delivery_base_fee',
+          'delivery_per_km_fee',
+          'max_delivery_km',
+          'store_lat',
+          'store_lng',
+          'admin_whatsapp',
+          'announcement',
+          'updated_at'
+        ]) &&
+        data.store_name is string && data.store_name.size() >= 2 && data.store_name.size() <= 60 &&
+        data.tagline is string && data.tagline.size() <= 200 &&
+        data.is_open is bool &&
+        data.open_hour is string && data.open_hour.size() >= 4 && data.open_hour.size() <= 10 &&
+        data.close_hour is string && data.close_hour.size() >= 4 && data.close_hour.size() <= 10 &&
+        data.address is string && data.address.size() <= 240 &&
+        data.member_discount_rate is number && data.member_discount_rate >= 0 && data.member_discount_rate <= 0.5 &&
+        data.min_order_delivery is number && data.min_order_delivery >= 0 && data.min_order_delivery <= 1000000 &&
+        data.delivery_base_fee is number && data.delivery_base_fee >= 0 && data.delivery_base_fee <= 500000 &&
+        data.delivery_per_km_fee is number && data.delivery_per_km_fee >= 0 && data.delivery_per_km_fee <= 100000 &&
+        data.max_delivery_km is number && data.max_delivery_km >= 0 && data.max_delivery_km <= 100 &&
+        data.store_lat is number && data.store_lat >= -90 && data.store_lat <= 90 &&
+        data.store_lng is number && data.store_lng >= -180 && data.store_lng <= 180 &&
+        (!('admin_whatsapp' in data) || (data.admin_whatsapp is string && data.admin_whatsapp.size() <= 24)) &&
+        (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 200)) &&
+        data.updated_at is timestamp;
+    }
+
+    // Validation Blueprint: Order (Full internal order with PII — Admin only for list/writes)
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'order_code',
+          'customer_uid',
+          'customer_name',
+          'customer_phone',
+          'is_member',
+          'fulfillment_type',
+          'delivery_address',
+          'item_count',
+          'subtotal',
+          'member_discount_rate',
+          'member_discount_amount',
+          'delivery_fee',
+          'grand_total',
+          'status',
+          'payment_method',
+          'items_summary',
+          'created_at',
+          'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'order_code',
+          'user_id',
+          'customer_uid',
+          'customer_name',
+          'customer_phone',
+          'customer_email',
+          'is_member',
+          'fulfillment_type',
+          'delivery_address',
+          'delivery_landmark',
+          'delivery_lat',
+          'delivery_lng',
+          'distance_km',
+          'route_source',
+          'item_count',
+          'subtotal',
+          'member_discount_rate',
+          'member_discount_amount',
+          'used_free_drink',
+          'free_drink_discount_amount',
+          'delivery_fee',
+          'grand_total',
+          'status',
+          'payment_method',
+          'payment_provider',
+          'payment_mode',
+          'payment_reference',
+          'payment_url',
+          'qris_string',
+          'deliveryProofPhoto',
+          'completedAt',
+          'loyalty_stamp_awarded',
+          'items_summary',
+          'paid_at',
+          'created_at',
+          'updated_at'
+        ]) &&
+        data.order_code is string && data.order_code.size() >= 5 && data.order_code.size() <= 20 && data.order_code.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$') &&
+        data.customer_uid is string && data.customer_uid.size() >= 1 && data.customer_uid.size() <= 128 &&
+        data.customer_name is string && data.customer_name.size() >= 2 && data.customer_name.size() <= 100 &&
+        data.customer_phone is string && data.customer_phone.size() >= 8 && data.customer_phone.size() <= 24 &&
+        data.is_member is bool &&
+        data.fulfillment_type in ['pickup', 'delivery'] &&
+        data.delivery_address is string && data.delivery_address.size() <= 240 &&
+        (!('delivery_landmark' in data) || (data.delivery_landmark is string && data.delivery_landmark.size() <= 180)) &&
+        data.item_count is number && data.item_count >= 1 && data.item_count <= 99 &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 50000000 &&
+        data.member_discount_rate is number && data.member_discount_rate >= 0 && data.member_discount_rate <= 0.5 &&
+        data.member_discount_amount is number && data.member_discount_amount >= 0 && data.member_discount_amount <= 25000000 &&
+        data.delivery_fee is number && data.delivery_fee >= 0 && data.delivery_fee <= 1000000 &&
+        data.grand_total is number && data.grand_total >= 0 && data.grand_total <= 50000000 &&
+        data.status in [
+          'MENUNGGU',
+          'DITERIMA',
+          'DIBUAT',
+          'DITERIMA_KURIR',
+          'KURIR_JALAN',
+          'SELESAI',
+          'DIBATALKAN',
+          'MENUNGGU_PEMBAYARAN',
+          'PESANAN_MASUK',
+          'LAGI_DIPACK',
+          'SEDANG_DIRACIK',
+          'DIANTAR_KURIR',
+          'pending_payment',
+          'confirmed',
+          'brewing',
+          'ready_for_pickup',
+          'on_delivery',
+          'completed',
+          'cancelled'
+        ] &&
+        data.payment_method in ['qris', 'cod', 'cash', 'ewallet'] &&
+        data.items_summary is list && data.items_summary.size() >= 1 && data.items_summary.size() <= 20 &&
+        data.items_summary[0] is map &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    // Validation Blueprint: PublicTracking (Anti-OSINT zero-PII projection — NO phone, email, or street address)
+    function isValidPublicTracking(data) {
+      return data.keys().hasAll([
+          'order_code',
+          'masked_customer_name',
+          'status',
+          'subtotal',
+          'grand_total',
+          'items_summary',
+          'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'order_code',
+          'masked_customer_name',
+          'status',
+          'payment_method',
+          'delivery_lat',
+          'delivery_lng',
+          'distance_km',
+          'subtotal',
+          'member_discount_amount',
+          'free_drink_discount_amount',
+          'delivery_fee',
+          'grand_total',
+          'deliveryProofPhoto',
+          'completedAt',
+          'items_summary',
+          'created_at',
+          'updated_at'
+        ]) &&
+        data.order_code is string && data.order_code.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$') &&
+        data.masked_customer_name is string && data.masked_customer_name.size() >= 1 && data.masked_customer_name.size() <= 100 &&
+        data.status in [
+          'MENUNGGU',
+          'DITERIMA',
+          'DIBUAT',
+          'DITERIMA_KURIR',
+          'KURIR_JALAN',
+          'SELESAI',
+          'DIBATALKAN',
+          'MENUNGGU_PEMBAYARAN',
+          'PESANAN_MASUK',
+          'LAGI_DIPACK',
+          'SEDANG_DIRACIK',
+          'DIANTAR_KURIR'
+        ] &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 50000000 &&
+        data.grand_total is number && data.grand_total >= 0 && data.grand_total <= 50000000 &&
+        data.items_summary is list && data.items_summary.size() <= 20 &&
+        data.updated_at is timestamp;
+    }
+
+    // Collection: products (Public storefront catalog; admin-only mutations)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow update: if isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // Collection: store_settings (Public store status; admin-only mutations)
+    match /store_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId) &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow update: if isValidId(settingId) &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // Collection: public_tracking (Anti-OSINT sanitized tracking docs; NO public list/dump)
+    match /public_tracking/{orderCode} {
+      allow list: if isAdmin();
+      allow get: if isValidOrderCode(orderCode);
+      allow create: if isValidOrderCode(orderCode) &&
+        isValidPublicTracking(incoming()) &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow update: if isValidOrderCode(orderCode) &&
+        isValidPublicTracking(incoming()) &&
+        incoming().order_code == orderCode &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow delete: if isValidOrderCode(orderCode) && isAdmin();
+    }
+
+    // Collection: orders
+    // - Listing, updating, and deleting orders are strictly Admin-only (anti-enumeration / anti-dump).
+    // - Buyers can only read (`get`) their own order and create a new order tied to their uid.
+    // - Public unauthenticated tracking reads exclusively from sanitized `public_tracking/{orderCode}`.
+    match /orders/{orderId} {
+      allow list: if isAdmin();
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().customer_uid == request.auth.uid || existing().user_id == request.auth.uid))
+      );
+      allow create: if isValidOrderCode(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time && (
+          isAdmin() ||
+          (isSignedIn() && incoming().customer_uid == request.auth.uid && incoming().status == 'MENUNGGU')
+        );
+      allow update: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().order_code == existing().order_code &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        isAdmin();
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Validation Blueprint: User Loyalty Profile (anti-tamper: starter stamps == 2, freeDrinksAvailable == 0)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'email',
+          'displayName',
+          'stamps',
+          'freeDrinksAvailable',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email',
+          'displayName',
+          'stamps',
+          'freeDrinksAvailable',
+          'createdAt'
+        ]) &&
+        data.email is string && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.stamps is int && data.stamps >= 0 && data.stamps <= 100 &&
+        data.freeDrinksAvailable is int && data.freeDrinksAvailable >= 0 && data.freeDrinksAvailable <= 50 &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection: users (Loyalty Stamp Card profiles; owner-only read, anti-cheat create/update)
+    match /users/{userId} {
+      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        isAdmin()
+      );
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().stamps == 2 &&
+        incoming().freeDrinksAvailable == 0 &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isSignedIn() &&
+            request.auth.uid == userId &&
+            incoming().email == existing().email &&
+            incoming().stamps == existing().stamps &&
+            incoming().freeDrinksAvailable == existing().freeDrinksAvailable
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Collection: admins (Trusted role lookup; no client writes)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminId));
+      allow list: if false;
+      allow write: if false;
+    }
+  }
+}

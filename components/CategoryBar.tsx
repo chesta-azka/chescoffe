@@ -1,0 +1,64 @@
+'use client';
+
+import React from 'react';
+import { motion } from 'framer-motion';
+import { POPOVER_TRANSITION } from '@/lib/motion';
+import type { ProductCategory } from '@/types';
+
+export type CategoryFilter = 'Semua' | ProductCategory;
+
+const CATEGORIES: CategoryFilter[] = ['Semua', 'Coffee', 'Non-Coffee', 'Literan'];
+
+interface CategoryBarProps {
+  activeCategory: CategoryFilter;
+  onSelectCategory: (category: CategoryFilter) => void;
+  counts: Record<CategoryFilter, number>;
+}
+
+export function CategoryBar({
+  activeCategory,
+  onSelectCategory,
+  counts,
+}: CategoryBarProps) {
+  return (
+    <nav
+      aria-label="Kategori menu"
+      className="sticky top-14 z-20 bg-[#F9FAF8]/95 border-b border-[#E5E7EB]"
+    >
+      <div className="flex items-center gap-1.5 px-4 py-2.5 overflow-x-auto no-scrollbar">
+        {CATEGORIES.map((category) => {
+          const isActive = activeCategory === category;
+          return (
+            <button
+              key={category}
+              type="button"
+              onClick={() => onSelectCategory(category)}
+              aria-pressed={isActive}
+              className={`relative h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                isActive
+                  ? 'text-white'
+                  : 'bg-white text-[#4B5563] border border-[#E5E7EB] hover:text-[#006041] hover:border-[#006041]/40'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="activeCategoryPill"
+                  transition={POPOVER_TRANSITION}
+                  className="absolute inset-0 rounded-xl bg-[#006041]"
+                />
+              )}
+              <span className="relative z-10">{category}</span>
+              <span
+                className={`relative z-10 font-mono tabular-nums text-[11px] ${
+                  isActive ? 'text-[#E6F2EE]' : 'text-[#9CA3AF]'
+                }`}
+              >
+                {counts[category]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}
