@@ -1,0 +1,40 @@
+{
+  "id": "/",
+  "name": "Chescoffe — Freshly Brewed Coffee & Matcha",
+  "short_name": "Chescoffe",
+  "description": "Pesan kopi & matcha segar langsung dari dapur Chescoffe. Gratis Ongkir ≤ 4 km, pilihan Cup hingga Botol 1 Liter hemat, dan live tracking kurir.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F7F6",
+  "theme_color": "#003D29",
+  "lang": "id-ID",
+  "categories": ["food", "lifestyle", "shopping"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

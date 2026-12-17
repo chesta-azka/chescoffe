@@ -41,7 +41,7 @@ service cloud.firestore {
       );
     }
 
-    // Validation Blueprint: Product
+    // Validation Blueprint: Product (Admin SDK managed)
     function isValidProduct(data) {
       return data.keys().hasAll([
           'name',
@@ -65,7 +65,10 @@ service cloud.firestore {
           'category',
           'base_price',
           'image_url',
+          'images',
+          'variants',
           'is_available',
+          'stock',
           'is_featured',
           'sort_order',
           'allowed_temperatures',
@@ -80,7 +83,10 @@ service cloud.firestore {
         data.category in ['Coffee', 'Non-Coffee', 'Literan'] &&
         data.base_price is number && data.base_price >= 0 && data.base_price <= 10000000 &&
         data.image_url is string && data.image_url.size() >= 1 && data.image_url.size() <= 500 &&
+        (!('images' in data) || (data.images is list && data.images.size() >= 1 && data.images.size() <= 4)) &&
+        (!('variants' in data) || (data.variants is list && data.variants.size() >= 1 && data.variants.size() <= 4)) &&
         data.is_available is bool &&
+        (!('stock' in data) || (data.stock is int && data.stock >= 0 && data.stock <= 10000)) &&
         (!('is_featured' in data) || data.is_featured is bool) &&
         data.sort_order is number && data.sort_order >= 0 && data.sort_order <= 10000 &&
         data.allowed_temperatures is list && data.allowed_temperatures.size() >= 1 && data.allowed_temperatures.size() <= 4 &&
@@ -93,7 +99,7 @@ service cloud.firestore {
         data.updated_at is timestamp;
     }
 
-    // Validation Blueprint: StoreSettings
+    // Validation Blueprint: StoreSettings (Admin SDK managed)
     function isValidStoreSettings(data) {
       return data.keys().hasAll([
           'store_name',
@@ -125,6 +131,13 @@ service cloud.firestore {
           'max_delivery_km',
           'store_lat',
           'store_lng',
+          'pickup_gate_name',
+          'pickup_gate_lat',
+          'pickup_gate_lng',
+          'first_buyer_promo_enabled',
+          'first_buyer_promo_type',
+          'first_buyer_promo_value',
+          'first_buyer_promo_max_discount',
           'admin_whatsapp',
           'announcement',
           'updated_at'
@@ -142,12 +155,19 @@ service cloud.firestore {
         data.max_delivery_km is number && data.max_delivery_km >= 0 && data.max_delivery_km <= 100 &&
         data.store_lat is number && data.store_lat >= -90 && data.store_lat <= 90 &&
         data.store_lng is number && data.store_lng >= -180 && data.store_lng <= 180 &&
+        (!('pickup_gate_name' in data) || (data.pickup_gate_name is string && data.pickup_gate_name.size() <= 120)) &&
+        (!('pickup_gate_lat' in data) || (data.pickup_gate_lat is number && data.pickup_gate_lat >= -90 && data.pickup_gate_lat <= 90)) &&
+        (!('pickup_gate_lng' in data) || (data.pickup_gate_lng is number && data.pickup_gate_lng >= -180 && data.pickup_gate_lng <= 180)) &&
+        (!('first_buyer_promo_enabled' in data) || data.first_buyer_promo_enabled is bool) &&
+        (!('first_buyer_promo_type' in data) || data.first_buyer_promo_type in ['FIXED', 'PERCENT']) &&
+        (!('first_buyer_promo_value' in data) || (data.first_buyer_promo_value is number && data.first_buyer_promo_value >= 0)) &&
+        (!('first_buyer_promo_max_discount' in data) || (data.first_buyer_promo_max_discount is number && data.first_buyer_promo_max_discount >= 0)) &&
         (!('admin_whatsapp' in data) || (data.admin_whatsapp is string && data.admin_whatsapp.size() <= 24)) &&
         (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 200)) &&
         data.updated_at is timestamp;
     }
 
-    // Validation Blueprint: Order (Full internal order with PII — Admin only for list/writes)
+    // Validation Blueprint: Order (Server-authoritative Admin SDK mutations only; owner/admin reads)
     function isValidOrder(data) {
       return data.keys().hasAll([
           'order_code',
@@ -178,11 +198,16 @@ service cloud.firestore {
           'customer_email',
           'is_member',
           'fulfillment_type',
+          'separate_ice',
           'delivery_address',
           'delivery_landmark',
           'delivery_lat',
           'delivery_lng',
           'distance_km',
+          'travel_duration_seconds',
+          'eta_min_minutes',
+          'eta_max_minutes',
+          'eta_label',
           'route_source',
           'item_count',
           'subtotal',
@@ -190,8 +215,15 @@ service cloud.firestore {
           'member_discount_amount',
           'used_free_drink',
           'free_drink_discount_amount',
+          'voucher_code',
+          'voucher_discount_amount',
+          'first_buyer_promo_amount',
+          'shipping_subsidy_amount',
           'delivery_fee',
           'grand_total',
+          'totalHpp',
+          'totalSubsidy',
+          'estimatedProfit',
           'status',
           'payment_method',
           'payment_provider',
@@ -199,6 +231,8 @@ service cloud.firestore {
           'payment_reference',
           'payment_url',
           'qris_string',
+          'stockLockedUntil',
+          'idempotencyKey',
           'deliveryProofPhoto',
           'completedAt',
           'loyalty_stamp_awarded',
@@ -213,6 +247,7 @@ service cloud.firestore {
         data.customer_phone is string && data.customer_phone.size() >= 8 && data.customer_phone.size() <= 24 &&
         data.is_member is bool &&
         data.fulfillment_type in ['pickup', 'delivery'] &&
+        (!('separate_ice' in data) || data.separate_ice is bool) &&
         data.delivery_address is string && data.delivery_address.size() <= 240 &&
         (!('delivery_landmark' in data) || (data.delivery_landmark is string && data.delivery_landmark.size() <= 180)) &&
         data.item_count is number && data.item_count >= 1 && data.item_count <= 99 &&
@@ -225,10 +260,14 @@ service cloud.firestore {
           'MENUNGGU',
           'DITERIMA',
           'DIBUAT',
+          'SIAP_DIAMBIL',
           'DITERIMA_KURIR',
           'KURIR_JALAN',
           'SELESAI',
           'DIBATALKAN',
+          'EXPIRED',
+          'PERLU_CEK_ADMIN',
+          'STOK_HABIS_REFUND',
           'MENUNGGU_PEMBAYARAN',
           'PESANAN_MASUK',
           'LAGI_DIPACK',
@@ -264,13 +303,22 @@ service cloud.firestore {
           'order_code',
           'masked_customer_name',
           'status',
+          'fulfillment_type',
+          'separate_ice',
           'payment_method',
           'delivery_lat',
           'delivery_lng',
           'distance_km',
+          'travel_duration_seconds',
+          'eta_min_minutes',
+          'eta_max_minutes',
+          'eta_label',
           'subtotal',
           'member_discount_amount',
           'free_drink_discount_amount',
+          'voucher_code',
+          'voucher_discount_amount',
+          'first_buyer_promo_amount',
           'delivery_fee',
           'grand_total',
           'deliveryProofPhoto',
@@ -285,10 +333,14 @@ service cloud.firestore {
           'MENUNGGU',
           'DITERIMA',
           'DIBUAT',
+          'SIAP_DIAMBIL',
           'DITERIMA_KURIR',
           'KURIR_JALAN',
           'SELESAI',
           'DIBATALKAN',
+          'EXPIRED',
+          'PERLU_CEK_ADMIN',
+          'STOK_HABIS_REFUND',
           'MENUNGGU_PEMBAYARAN',
           'PESANAN_MASUK',
           'LAGI_DIPACK',
@@ -301,81 +353,35 @@ service cloud.firestore {
         data.updated_at is timestamp;
     }
 
-    // Collection: products (Public storefront catalog; admin-only mutations)
+    // Collection: products (Public storefront catalog; ALL mutations strictly server Admin SDK only)
     match /products/{productId} {
       allow get: if isValidId(productId);
       allow list: if true;
-      allow create: if isValidId(productId) &&
-        isValidProduct(incoming()) &&
-        incoming().created_at == request.time &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow update: if isValidId(productId) &&
-        isValidProduct(incoming()) &&
-        incoming().created_at == existing().created_at &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow delete: if isValidId(productId) && isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // Collection: store_settings (Public store status; admin-only mutations)
+    // Collection: store_settings (Public store status; ALL mutations strictly server Admin SDK only)
     match /store_settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if true;
-      allow create: if isValidId(settingId) &&
-        isValidStoreSettings(incoming()) &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow update: if isValidId(settingId) &&
-        isValidStoreSettings(incoming()) &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
-    // Collection: public_tracking (Anti-OSINT sanitized tracking docs; NO public list/dump)
+    // Collection: public_tracking (Anti-OSINT sanitized tracking docs; NO public list/dump; server-only writes)
     match /public_tracking/{orderCode} {
       allow list: if isAdmin();
       allow get: if isValidOrderCode(orderCode);
-      allow create: if isValidOrderCode(orderCode) &&
-        isValidPublicTracking(incoming()) &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow update: if isValidOrderCode(orderCode) &&
-        isValidPublicTracking(incoming()) &&
-        incoming().order_code == orderCode &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow delete: if isValidOrderCode(orderCode) && isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // Collection: orders
-    // - Listing, updating, and deleting orders are strictly Admin-only (anti-enumeration / anti-dump).
-    // - Buyers can only read (`get`) their own order and create a new order tied to their uid.
-    // - Public unauthenticated tracking reads exclusively from sanitized `public_tracking/{orderCode}`.
+    // Collection: orders (Zero-trust lock: contains admin-only HPP/profit fields; buyer history uses /api/orders & public_tracking)
     match /orders/{orderId} {
       allow list: if isAdmin();
-      allow get: if isValidId(orderId) && (
-        isAdmin() ||
-        (isSignedIn() && (existing().customer_uid == request.auth.uid || existing().user_id == request.auth.uid))
-      );
-      allow create: if isValidOrderCode(orderId) &&
-        isValidOrder(incoming()) &&
-        incoming().created_at == request.time &&
-        incoming().updated_at == request.time && (
-          isAdmin() ||
-          (isSignedIn() && incoming().customer_uid == request.auth.uid && incoming().status == 'MENUNGGU')
-        );
-      allow update: if isValidId(orderId) &&
-        isValidOrder(incoming()) &&
-        incoming().order_code == existing().order_code &&
-        incoming().created_at == existing().created_at &&
-        incoming().updated_at == request.time &&
-        isAdmin();
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow get: if isValidId(orderId) && isAdmin();
+      allow create, update, delete: if false;
     }
 
-    // Validation Blueprint: User Loyalty Profile (anti-tamper: starter stamps == 2, freeDrinksAvailable == 0)
+    // Validation Blueprint: User Loyalty & Contact Profile
     function isValidUserProfile(data) {
       return data.keys().hasAll([
           'email',
@@ -389,16 +395,31 @@ service cloud.firestore {
           'displayName',
           'stamps',
           'freeDrinksAvailable',
-          'createdAt'
+          'welcomeBonusClaimed',
+          'phone',
+          'address',
+          'landmark',
+          'photoURL',
+          'emailVerified',
+          'isBlacklisted',
+          'createdAt',
+          'updatedAt'
         ]) &&
         data.email is string && data.email.size() <= 160 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.stamps is int && data.stamps >= 0 && data.stamps <= 100 &&
         data.freeDrinksAvailable is int && data.freeDrinksAvailable >= 0 && data.freeDrinksAvailable <= 50 &&
+        (!('welcomeBonusClaimed' in data) || data.welcomeBonusClaimed is bool) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 180)) &&
+        (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 260000)) &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        (!('isBlacklisted' in data) || data.isBlacklisted is bool) &&
         data.createdAt is timestamp;
     }
 
-    // Collection: users (Loyalty Stamp Card profiles; owner-only read, anti-cheat create/update)
+    // Collection: users (Loyalty Stamp Card & Profile; starter stamps & free drinks strictly 0 on client create; welcome bonus awarded exclusively server-side)
     match /users/{userId} {
       allow list: if isAdmin();
       allow get: if isValidId(userId) && (
@@ -409,8 +430,10 @@ service cloud.firestore {
         isSignedIn() &&
         request.auth.uid == userId &&
         isValidUserProfile(incoming()) &&
-        incoming().stamps == 2 &&
+        incoming().stamps == 0 &&
         incoming().freeDrinksAvailable == 0 &&
+        (!('welcomeBonusClaimed' in incoming()) || incoming().welcomeBonusClaimed == false) &&
+        (!('isBlacklisted' in incoming()) || incoming().isBlacklisted == false) &&
         incoming().createdAt == request.time;
       allow update: if isValidId(userId) &&
         isValidUserProfile(incoming()) &&
@@ -419,12 +442,107 @@ service cloud.firestore {
           (
             isSignedIn() &&
             request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'phone',
+              'address',
+              'landmark',
+              'photoURL',
+              'emailVerified',
+              'updatedAt'
+            ]) &&
             incoming().email == existing().email &&
             incoming().stamps == existing().stamps &&
-            incoming().freeDrinksAvailable == existing().freeDrinksAvailable
+            incoming().freeDrinksAvailable == existing().freeDrinksAvailable &&
+            (
+              !('welcomeBonusClaimed' in incoming()) ||
+              (('welcomeBonusClaimed' in existing()) && incoming().welcomeBonusClaimed == existing().welcomeBonusClaimed)
+            ) &&
+            (
+              !('emailVerified' in incoming()) ||
+              incoming().emailVerified == request.auth.token.email_verified
+            ) &&
+            (
+              !('isBlacklisted' in incoming()) ||
+              (('isBlacklisted' in existing()) && incoming().isBlacklisted == existing().isBlacklisted)
+            )
           )
         );
       allow delete: if false;
+    }
+
+    // Validation Blueprint: Public Customer Review (1 orderCode = max 1 review, SELESAI orders only)
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'orderCode',
+          'maskedName',
+          'rating',
+          'comment',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderCode',
+          'maskedName',
+          'rating',
+          'comment',
+          'photoURL',
+          'createdAtMs',
+          'createdAt'
+        ]) &&
+        data.orderCode is string && data.orderCode.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$') &&
+        data.maskedName is string && data.maskedName.size() >= 1 && data.maskedName.size() <= 100 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 300 &&
+        (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 260000)) &&
+        (!('createdAtMs' in data) || data.createdAtMs is number) &&
+        data.createdAt is timestamp;
+    }
+
+    // Collection: reviews (Social proof; public get/list, server-only create via /api/reviews for rate-limit & XSS sanitization, admin delete)
+    match /reviews/{orderCode} {
+      allow get: if isValidOrderCode(orderCode);
+      allow list: if true;
+      allow create, update: if false;
+      allow delete: if isValidOrderCode(orderCode) && isAdmin();
+    }
+
+    // Collection: claimed_phones (Server-only anti-abuse registry for loyalty welcome bonus)
+    match /claimed_phones/{phone} {
+      allow read, write: if false;
+    }
+
+    // Collection: blacklisted_phones (Server-only COD anti-fraud blacklist)
+    match /blacklisted_phones/{phone} {
+      allow read, write: if false;
+    }
+
+    // Collection: idempotency_keys (Server-only checkout deduplication lock)
+    match /idempotency_keys/{key} {
+      allow read, write: if false;
+    }
+
+    // Collection: product_secrets (Zero-trust server-only HPP / margin secrets; NEVER readable by buyers)
+    match /product_secrets/{productId} {
+      allow read, write: if false;
+    }
+
+    // Collection: vouchers (Server-only promo voucher codes & quotas; validated and incremented inside /api/checkout transactions)
+    match /vouchers/{voucherCode} {
+      allow read, write: if false;
+    }
+
+    // Collection: banners (Public storefront promo carousel; ALL mutations strictly server Admin SDK only)
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Collection: settings (Aggregated public stats e.g. settings/stats; no client list or writes)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update, delete: if false;
     }
 
     // Collection: admins (Trusted role lookup; no client writes)

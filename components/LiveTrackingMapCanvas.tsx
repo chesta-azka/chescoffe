@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import 'mapbox-gl/dist/mapbox-gl.css';
 import {
   MapContainer,
   Marker,
@@ -10,13 +11,257 @@ import {
   TileLayer,
   useMap,
 } from 'react-leaflet';
-import { OUTLET_LAT, OUTLET_LNG, type Coordinates } from '@/lib/shipping';
+import {
+  fetchMapboxDirectionsRoute,
+  OUTLET_LAT,
+  OUTLET_LNG,
+  type Coordinates,
+} from '@/lib/shipping';
 
 interface LiveTrackingMapCanvasProps {
   customerCoords: Coordinates;
   courierCoords: Coordinates | null;
   showCourierMarker?: boolean;
   heightClassName?: string;
+}
+
+function createOutletMarkerEl(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.style.width = '34px';
+  el.style.height = '34px';
+  el.style.borderRadius = '10px';
+  el.style.background = '#FFFFFF';
+  el.style.border = '2px solid #0A1410';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+  el.style.boxShadow = '0 2px 6px rgba(17,24,39,0.14)';
+  el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></svg>`;
+  return el;
+}
+
+function createCustomerMarkerEl(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.style.width = '34px';
+  el.style.height = '34px';
+  el.style.borderRadius = '9999px';
+  el.style.background = '#003D29';
+  el.style.border = '2px solid #FFFFFF';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+  el.style.boxShadow = '0 2px 8px rgba(0,61,41,0.32)';
+  el.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>`;
+  return el;
+}
+
+function createCourierMarkerEl(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.style.width = '40px';
+  el.style.height = '40px';
+  el.style.borderRadius = '9999px';
+  el.style.background = '#002B1D';
+  el.style.border = '2.5px solid #FFFFFF';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+  el.style.boxShadow = '0 3px 10px rgba(0,43,29,0.35)';
+  el.innerHTML = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`;
+  return el;
+}
+
+function MapboxLiveTrackingCanvas({
+  token,
+  customerCoords,
+  courierCoords,
+  showCourierMarker = true,
+  heightClassName = 'h-[280px] lg:h-[460px]',
+  onFallback,
+}: LiveTrackingMapCanvasProps & {
+  token: string;
+  onFallback: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<import('mapbox-gl').Map | null>(null);
+  const courierMarkerRef = useRef<import('mapbox-gl').Marker | null>(null);
+  const customerMarkerRef = useRef<import('mapbox-gl').Marker | null>(null);
+  const onFallbackRef = useRef(onFallback);
+
+  useEffect(() => {
+    onFallbackRef.current = onFallback;
+  }, [onFallback]);
+
+  const activeCourier: Coordinates = courierCoords ?? {
+    lat: OUTLET_LAT,
+    lng: OUTLET_LNG,
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const init = async () => {
+      try {
+        const mapboxglModule = await import('mapbox-gl');
+        const mapboxgl = mapboxglModule.default;
+        if (cancelled || !containerRef.current) return;
+
+        mapboxgl.accessToken = token;
+
+        const map = new mapboxgl.Map({
+          container: containerRef.current,
+          style: 'mapbox://styles/mapbox/light-v11',
+          center: [activeCourier.lng, activeCourier.lat],
+          zoom: 14.5,
+          attributionControl: false,
+        });
+
+        map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-left');
+
+        map.on('error', () => {
+          if (!cancelled && !mapRef.current) {
+            onFallbackRef.current();
+          }
+        });
+
+        map.on('load', async () => {
+          if (cancelled) return;
+
+          const fallbackCoords: Array<[number, number]> = [
+            [OUTLET_LNG, OUTLET_LAT],
+            [customerCoords.lng, customerCoords.lat],
+          ];
+
+          const routeRes = await fetchMapboxDirectionsRoute(
+            { lat: OUTLET_LAT, lng: OUTLET_LNG },
+            customerCoords,
+            3500
+          );
+          if (cancelled) return;
+
+          const lineCoords =
+            routeRes?.routeCoordinates && routeRes.routeCoordinates.length >= 2
+              ? routeRes.routeCoordinates
+              : fallbackCoords;
+
+          if (!map.getSource('chescoffe-route')) {
+            map.addSource('chescoffe-route', {
+              type: 'geojson',
+              data: {
+                type: 'Feature',
+                properties: {},
+                geometry: {
+                  type: 'LineString',
+                  coordinates: lineCoords,
+                },
+              },
+            });
+            map.addLayer({
+              id: 'chescoffe-route-line',
+              type: 'line',
+              source: 'chescoffe-route',
+              layout: {
+                'line-join': 'round',
+                'line-cap': 'round',
+              },
+              paint: {
+                'line-color': '#003D29',
+                'line-width': 4,
+                'line-opacity': 0.8,
+              },
+            });
+          }
+
+          const bounds = new mapboxgl.LngLatBounds();
+          bounds.extend([OUTLET_LNG, OUTLET_LAT]);
+          bounds.extend([customerCoords.lng, customerCoords.lat]);
+          if (showCourierMarker && courierCoords) {
+            bounds.extend([courierCoords.lng, courierCoords.lat]);
+          }
+          map.fitBounds(bounds, { padding: 56, maxZoom: 16, duration: 500 });
+        });
+
+        new mapboxgl.Marker({ element: createOutletMarkerEl(), anchor: 'center' })
+          .setLngLat([OUTLET_LNG, OUTLET_LAT])
+          .addTo(map);
+
+        const custMarker = new mapboxgl.Marker({
+          element: createCustomerMarkerEl(),
+          anchor: 'bottom',
+        })
+          .setLngLat([customerCoords.lng, customerCoords.lat])
+          .addTo(map);
+
+        customerMarkerRef.current = custMarker;
+
+        if (showCourierMarker) {
+          const courMarker = new mapboxgl.Marker({
+            element: createCourierMarkerEl(),
+            anchor: 'center',
+          })
+            .setLngLat([activeCourier.lng, activeCourier.lat])
+            .addTo(map);
+          courierMarkerRef.current = courMarker;
+        }
+
+        mapRef.current = map;
+      } catch {
+        if (!cancelled) {
+          onFallbackRef.current();
+        }
+      }
+    };
+
+    void init();
+
+    return () => {
+      cancelled = true;
+      courierMarkerRef.current?.remove();
+      courierMarkerRef.current = null;
+      customerMarkerRef.current?.remove();
+      customerMarkerRef.current = null;
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+    // Mount Mapbox instance once per token & mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, showCourierMarker]);
+
+  useEffect(() => {
+    if (customerMarkerRef.current) {
+      customerMarkerRef.current.setLngLat([customerCoords.lng, customerCoords.lat]);
+    }
+  }, [customerCoords.lat, customerCoords.lng]);
+
+  useEffect(() => {
+    if (courierMarkerRef.current && showCourierMarker) {
+      courierMarkerRef.current.setLngLat([activeCourier.lng, activeCourier.lat]);
+    }
+  }, [activeCourier.lat, activeCourier.lng, showCourierMarker]);
+
+  return (
+    <div
+      className={`chescoffe-map isolate relative z-0 w-full ${heightClassName} rounded-xl overflow-hidden border border-[#E5E7EB] bg-[#F5F7F6]`}
+    >
+      <div ref={containerRef} className="w-full h-full" />
+
+      <div className="pointer-events-none absolute top-3 right-3 z-10 bg-white/90 backdrop-blur-md border border-[#E5E7EB] rounded-lg px-2.5 py-1.5 flex items-center gap-2.5 text-[11px] text-[#4B5563]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm border border-[#0A1410] bg-white inline-block" />
+          Outlet
+        </span>
+        {showCourierMarker && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#002B1D] inline-block" />
+            Kurir
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-[#003D29] inline-block" />
+          Tujuan
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function AutoFitBounds({
@@ -54,7 +299,7 @@ function AutoFitBounds({
   return null;
 }
 
-export default function LiveTrackingMapCanvas({
+function LeafletLiveTrackingCanvas({
   customerCoords,
   courierCoords,
   showCourierMarker = true,
@@ -64,8 +309,8 @@ export default function LiveTrackingMapCanvas({
     () =>
       L.divIcon({
         className: 'chescoffe-outlet-track-marker',
-        html: `<div style="width:34px;height:34px;border-radius:10px;background:#FFFFFF;border:2px solid #111827;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(17,24,39,0.14);">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        html: `<div style="width:34px;height:34px;border-radius:10px;background:#FFFFFF;border:2px solid #0A1410;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(17,24,39,0.14);">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>
           </svg>
         </div>`,
@@ -79,7 +324,7 @@ export default function LiveTrackingMapCanvas({
     () =>
       L.divIcon({
         className: 'chescoffe-customer-track-marker',
-        html: `<div style="width:34px;height:34px;border-radius:9999px;background:#006041;border:2px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,96,65,0.32);">
+        html: `<div style="width:34px;height:34px;border-radius:9999px;background:#003D29;border:2px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,61,41,0.32);">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>
           </svg>
@@ -94,7 +339,7 @@ export default function LiveTrackingMapCanvas({
     () =>
       L.divIcon({
         className: 'chescoffe-courier-marker',
-        html: `<div style="width:40px;height:40px;border-radius:9999px;background:#004B32;border:2.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,75,50,0.35);">
+        html: `<div style="width:40px;height:40px;border-radius:9999px;background:#002B1D;border:2.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,43,29,0.35);">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>
           </svg>
@@ -122,7 +367,7 @@ export default function LiveTrackingMapCanvas({
 
   return (
     <div
-      className={`chescoffe-map isolate relative z-0 w-full ${heightClassName} rounded-xl overflow-hidden border border-[#E5E7EB] bg-[#F9FAF8]`}
+      className={`chescoffe-map isolate relative z-0 w-full ${heightClassName} rounded-xl overflow-hidden border border-[#E5E7EB] bg-[#F5F7F6]`}
     >
       <MapContainer
         center={activeCourierPosition}
@@ -140,28 +385,25 @@ export default function LiveTrackingMapCanvas({
         <Polyline
           positions={routeLine}
           pathOptions={{
-            color: '#006041',
+            color: '#003D29',
             weight: 2.5,
             opacity: 0.55,
             dashArray: '6 6',
           }}
         />
 
-        {/* Marker 1: Outlet Chescoffe (-6.378635, 106.633501) */}
         <Marker
           position={[OUTLET_LAT, OUTLET_LNG]}
           icon={outletIcon}
           interactive={false}
         />
 
-        {/* Marker 2: Titik Tujuan Pembeli */}
         <Marker
           position={[customerCoords.lat, customerCoords.lng]}
           icon={customerIcon}
           interactive={false}
         />
 
-        {/* Marker 3: Motor Kurir (smooth CSS transition on coordinate change) */}
         {showCourierMarker && (
           <Marker
             position={activeCourierPosition}
@@ -177,23 +419,39 @@ export default function LiveTrackingMapCanvas({
         />
       </MapContainer>
 
-      {/* Top-right compact legend */}
       <div className="pointer-events-none absolute top-3 right-3 z-[400] bg-white/95 border border-[#E5E7EB] rounded-lg px-2.5 py-1.5 flex items-center gap-2.5 text-[11px] text-[#4B5563]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm border border-[#111827] bg-white inline-block" />
+          <span className="w-2.5 h-2.5 rounded-sm border border-[#0A1410] bg-white inline-block" />
           Outlet
         </span>
         {showCourierMarker && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#004B32] inline-block" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#002B1D] inline-block" />
             Kurir
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#006041] inline-block" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[#003D29] inline-block" />
           Tujuan
         </span>
       </div>
     </div>
   );
+}
+
+export default function LiveTrackingMapCanvas(props: LiveTrackingMapCanvasProps) {
+  const mapboxToken = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim() ?? '';
+  const [useFallback, setUseFallback] = useState(false);
+
+  if (mapboxToken && !useFallback) {
+    return (
+      <MapboxLiveTrackingCanvas
+        {...props}
+        token={mapboxToken}
+        onFallback={() => setUseFallback(true)}
+      />
+    );
+  }
+
+  return <LeafletLiveTrackingCanvas {...props} />;
 }

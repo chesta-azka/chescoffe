@@ -27,7 +27,7 @@ export function Footer({ storeSettings }: FooterProps) {
           <div className="md:col-span-5 space-y-4">
             <Link
               href="/"
-              className="inline-block text-base font-bold tracking-[0.14em] text-[#006041] uppercase"
+              className="inline-block text-base font-bold tracking-[0.14em] text-[#003D29] uppercase"
             >
               CHESCOFFE
             </Link>
@@ -37,19 +37,19 @@ export function Footer({ storeSettings }: FooterProps) {
             <div className="space-y-2 pt-1 text-xs text-[#4B5563]">
               <div className="flex items-start gap-2.5">
                 <MapPin
-                  className="w-4 h-4 text-[#006041] shrink-0 mt-0.5"
+                  className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
                   strokeWidth={1.5}
                 />
                 <span>{storeSettings.address}</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <Clock
-                  className="w-4 h-4 text-[#006041] shrink-0"
+                  className="w-4 h-4 text-[#003D29] shrink-0"
                   strokeWidth={1.5}
                 />
                 <span>
                   Setiap hari ·{' '}
-                  <span className="font-mono tabular-nums font-medium text-[#111827]">
+                  <span className="font-mono tabular-nums font-medium text-[#0A1410]">
                     {storeSettings.open_hour}–{storeSettings.close_hour} WIB
                   </span>
                 </span>
@@ -58,14 +58,14 @@ export function Footer({ storeSettings }: FooterProps) {
           </div>
 
           <div className="md:col-span-3 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#111827]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#0A1410]">
               Navigasi
             </h3>
             <ul className="space-y-2.5 text-sm text-[#4B5563]">
               <li>
                 <Link
                   href="/"
-                  className="hover:text-[#006041] transition-colors"
+                  className="hover:text-[#003D29] transition-colors"
                 >
                   Beranda
                 </Link>
@@ -73,7 +73,7 @@ export function Footer({ storeSettings }: FooterProps) {
               <li>
                 <Link
                   href="/menu"
-                  className="hover:text-[#006041] transition-colors"
+                  className="hover:text-[#003D29] transition-colors"
                 >
                   Menu Lengkap
                 </Link>
@@ -82,7 +82,7 @@ export function Footer({ storeSettings }: FooterProps) {
                 <button
                   type="button"
                   onClick={openTrackModal}
-                  className="hover:text-[#006041] transition-colors cursor-pointer"
+                  className="hover:text-[#003D29] transition-colors cursor-pointer"
                 >
                   Lacak Pesanan
                 </button>
@@ -90,7 +90,7 @@ export function Footer({ storeSettings }: FooterProps) {
               <li>
                 <Link
                   href="/login"
-                  className="hover:text-[#006041] transition-colors"
+                  className="hover:text-[#003D29] transition-colors"
                 >
                   Masuk / Member Rewards
                 </Link>
@@ -99,7 +99,7 @@ export function Footer({ storeSettings }: FooterProps) {
           </div>
 
           <div className="md:col-span-4 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#111827]">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-[#0A1410]">
               Bantuan &amp; Pemesanan Khusus
             </h3>
             <p className="text-sm text-[#4B5563] leading-relaxed">
@@ -110,7 +110,7 @@ export function Footer({ storeSettings }: FooterProps) {
                 href={waHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-[#E6F2EE] text-xs font-semibold text-[#006041] hover:bg-[#D5EAE2] transition-colors"
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-[#E6F2EE] text-xs font-semibold text-[#003D29] hover:bg-[#D5EAE2] transition-colors"
               >
                 <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
                 <span>Hubungi WhatsApp Chescoffe</span>

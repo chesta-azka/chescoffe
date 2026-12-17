@@ -50,7 +50,7 @@ async function generateQrisPngDataUrl(qrString: string | null): Promise<string |
       margin: 2,
       errorCorrectionLevel: 'M',
       color: {
-        dark: '#111827',
+        dark: '#0A1410',
         light: '#FFFFFF',
       },
     });

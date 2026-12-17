@@ -38,7 +38,7 @@ export function FloatingCartBar() {
             disableHoverScale
             onClick={openCart}
             aria-label={`Buka keranjang ${itemCount} item, total ${formatRupiah(finalTotal)}`}
-            className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-[#006041] text-white hover:bg-[#004B32] transition-colors flex items-center justify-between gap-3 border border-[#004B32] shadow-[0_6px_20px_rgba(0,96,65,0.22)] cursor-pointer"
+            className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-[#003D29] text-white hover:bg-[#002B1D] transition-colors flex items-center justify-between gap-3 border border-[#002B1D] shadow-[0_6px_20px_rgba(0,61,41,0.22)] cursor-pointer"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">

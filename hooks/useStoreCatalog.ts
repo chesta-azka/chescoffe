@@ -5,6 +5,7 @@ import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { db } from '@/lib/firebase/client';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import { DEFAULT_ADDONS } from '@/lib/cart-utils';
+import { stripProductHpp } from '@/lib/product-variants';
 import type { Product, StoreSettings } from '@/types';
 
 export interface StoreCatalogState {
@@ -13,8 +14,12 @@ export interface StoreCatalogState {
   isLoading: boolean;
 }
 
+const FALLBACK_PUBLIC_PRODUCTS: Product[] = DEFAULT_PRODUCTS.map((p) =>
+  stripProductHpp(p)
+);
+
 export function useStoreCatalog(): StoreCatalogState {
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>(FALLBACK_PUBLIC_PRODUCTS);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
     DEFAULT_STORE_SETTINGS
   );
@@ -22,7 +27,21 @@ export function useStoreCatalog(): StoreCatalogState {
 
   useEffect(() => {
     if (!db) {
-      return;
+      let cancelled = false;
+      fetch('/api/menus', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((payload: { products?: Product[] } | null) => {
+          if (!cancelled && payload?.products && payload.products.length > 0) {
+            setProducts(payload.products.map((p) => stripProductHpp(p)));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const settingsRef = doc(db, 'store_settings', 'main');
@@ -43,6 +62,24 @@ export function useStoreCatalog(): StoreCatalogState {
       }
     );
 
+    const storeSwitchRef = doc(db, 'settings', 'store');
+    const unsubStoreSwitch = onSnapshot(
+      storeSwitchRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { isOpen?: unknown; is_open?: unknown };
+          if (typeof data.isOpen === 'boolean') {
+            setStoreSettings((prev) => ({ ...prev, is_open: data.isOpen as boolean }));
+          } else if (typeof data.is_open === 'boolean') {
+            setStoreSettings((prev) => ({ ...prev, is_open: data.is_open as boolean }));
+          }
+        }
+      },
+      () => {
+        // Fallback silently if settings/store is unseeded
+      }
+    );
+
     const productsQuery = query(
       collection(db, 'products'),
       orderBy('sort_order', 'asc')
@@ -54,45 +91,30 @@ export function useStoreCatalog(): StoreCatalogState {
         if (!snapshot.empty) {
           const loaded: Product[] = snapshot.docs.map((docSnap) => {
             const raw = docSnap.data() as Partial<Product>;
-            return {
+            return stripProductHpp({
+              ...raw,
               id: docSnap.id,
-              name: raw.name ?? 'Menu Chescoffe',
-              slug: raw.slug ?? docSnap.id,
-              description: raw.description ?? '',
-              category: raw.category ?? 'Coffee',
-              base_price: Number(raw.base_price ?? 0),
-              image_url: raw.image_url ?? '/images/coffee-aren-latte.jpg',
-              is_available: raw.is_available !== false,
-              is_featured: Boolean(raw.is_featured),
-              sort_order: Number(raw.sort_order ?? 99),
-              allowed_temperatures:
-                raw.allowed_temperatures && raw.allowed_temperatures.length > 0
-                  ? raw.allowed_temperatures
-                  : ['Ice', 'Hot'],
-              allowed_sugar_levels:
-                raw.allowed_sugar_levels && raw.allowed_sugar_levels.length > 0
-                  ? raw.allowed_sugar_levels
-                  : ['Normal', 'Less Sugar', 'No Sugar'],
               addons:
                 raw.addons && raw.addons.length > 0
                   ? raw.addons
                   : DEFAULT_ADDONS,
-            };
+            });
           });
           setProducts(loaded);
         } else {
-          setProducts(DEFAULT_PRODUCTS);
+          setProducts(FALLBACK_PUBLIC_PRODUCTS);
         }
         setIsLoading(false);
       },
       () => {
-        setProducts(DEFAULT_PRODUCTS);
+        setProducts(FALLBACK_PUBLIC_PRODUCTS);
         setIsLoading(false);
       }
     );
 
     return () => {
       unsubSettings();
+      unsubStoreSwitch();
       unsubProducts();
     };
   }, []);

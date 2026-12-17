@@ -33,9 +33,9 @@ const LocationPickerMap = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full h-[270px] lg:h-[340px] rounded-xl border border-[#E5E7EB] bg-[#F9FAF8] flex flex-col items-center justify-center gap-2 text-xs text-[#4B5563]">
-        <Loader2 className="w-4 h-4 animate-spin text-[#006041]" strokeWidth={1.5} />
-        <span>Memuat peta interaktif Leaflet...</span>
+      <div className="w-full h-[270px] lg:h-[340px] rounded-xl border border-[#E5E7EB] bg-[#F5F7F6] flex flex-col items-center justify-center gap-2 text-xs text-[#4B5563]">
+        <Loader2 className="w-4 h-4 animate-spin text-[#003D29]" strokeWidth={1.5} />
+        <span>Memuat peta interaktif...</span>
       </div>
     ),
   }
@@ -65,14 +65,22 @@ export interface AddressPickerErrors {
 }
 
 interface AddressPickerProps {
+  fulfillmentType?: 'delivery' | 'pickup';
   defaultName?: string;
+  defaultPhone?: string;
+  defaultAddress?: string;
+  defaultLandmark?: string;
   errors?: AddressPickerErrors;
   onClearError?: (field: keyof AddressPickerErrors) => void;
   onChange: (state: AddressPickerState) => void;
 }
 
 export function AddressPicker({
+  fulfillmentType = 'delivery',
   defaultName = '',
+  defaultPhone = '',
+  defaultAddress = '',
+  defaultLandmark = '',
   errors = {},
   onClearError,
   onChange,
@@ -126,21 +134,35 @@ export function AddressPicker({
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Fill logged-in displayName only if user hasn't typed or restored a saved name
+  // Fill logged-in profile details only if localStorage/field is currently empty
   useEffect(() => {
-    if (
-      !isHydratedFromStorage ||
-      hasUserEditedNameRef.current ||
-      !defaultName.trim() ||
-      name.trim()
-    ) {
-      return;
-    }
+    if (!isHydratedFromStorage) return;
     const timer = window.setTimeout(() => {
-      setName(defaultName.trim());
+      if (!hasUserEditedNameRef.current && !name.trim() && defaultName.trim()) {
+        setName(defaultName.trim());
+      }
+      if (!phone.trim() && defaultPhone.trim()) {
+        setPhone(defaultPhone.trim());
+      }
+      if (!address.trim() && defaultAddress.trim()) {
+        setAddress(defaultAddress.trim());
+      }
+      if (!landmark.trim() && defaultLandmark.trim()) {
+        setLandmark(defaultLandmark.trim());
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [defaultName, isHydratedFromStorage, name]);
+  }, [
+    address,
+    defaultAddress,
+    defaultLandmark,
+    defaultName,
+    defaultPhone,
+    isHydratedFromStorage,
+    landmark,
+    name,
+    phone,
+  ]);
 
   // 2. Auto-save every change to localStorage (`chescoffe_guest_profile`)
   useEffect(() => {
@@ -239,17 +261,20 @@ export function AddressPicker({
           <div>
             <h2
               id="section-buyer-info"
-              className="text-base font-semibold tracking-[-0.02em] text-[#111827]"
+              className="text-base font-semibold tracking-[-0.02em] text-[#0A1410]"
             >
-              1. Data Penerima &amp; Alamat
+              {fulfillmentType === 'pickup'
+                ? '1. Data Pemesan Pick-Up'
+                : '1. Data Penerima & Alamat'}
             </h2>
             <p className="mt-0.5 text-xs text-[#4B5563]">
-              Isi sekali saja — data otomatis tersimpan di perangkatmu untuk pesanan
-              berikutnya.
+              {fulfillmentType === 'pickup'
+                ? 'Untuk konfirmasi saat kopi siap diambil di Gerbang Cluster.'
+                : 'Isi sekali saja — data otomatis tersimpan di perangkatmu untuk pesanan berikutnya.'}
             </p>
           </div>
           {savedNotice && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#006041] bg-[#E6F2EE] px-2.5 py-1 rounded-lg">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#003D29] bg-[#E6F2EE] px-2.5 py-1 rounded-lg">
               <Save className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>Tersimpan otomatis</span>
             </span>
@@ -260,7 +285,7 @@ export function AddressPicker({
           <div>
             <label
               htmlFor="receiver-name"
-              className="block text-xs font-medium text-[#111827] mb-1.5"
+              className="block text-xs font-medium text-[#0A1410] mb-1.5"
             >
               Nama Penerima <span className="text-[#B91C1C]">*</span>
             </label>
@@ -276,7 +301,7 @@ export function AddressPicker({
               }}
               placeholder="Nama lengkap penerima"
               maxLength={100}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#006041] transition-colors"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#003D29] transition-colors"
             />
             {errors.name && (
               <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
@@ -288,7 +313,7 @@ export function AddressPicker({
           <div>
             <label
               htmlFor="receiver-whatsapp"
-              className="block text-xs font-medium text-[#111827] mb-1.5"
+              className="block text-xs font-medium text-[#0A1410] mb-1.5"
             >
               Nomor WhatsApp <span className="text-[#B91C1C]">*</span>
             </label>
@@ -304,7 +329,7 @@ export function AddressPicker({
               }}
               placeholder="08xxxxxxxxxx atau 628xxxxxxxxxx"
               maxLength={20}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#111827] placeholder:font-sans placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#006041] transition-colors"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] placeholder:font-sans placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#003D29] transition-colors"
             />
             {errors.phone && (
               <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
@@ -314,63 +339,68 @@ export function AddressPicker({
           </div>
         </div>
 
-        <div>
-          <label
-            htmlFor="receiver-address"
-            className="block text-xs font-medium text-[#111827] mb-1.5"
-          >
-            Alamat Lengkap <span className="text-[#B91C1C]">*</span>
-          </label>
-          <textarea
-            id="receiver-address"
-            rows={2}
-            required
-            value={address}
-            onChange={(e) => {
-              setAddress(e.target.value);
-              onClearError?.('address');
-            }}
-            placeholder="Nama jalan, perumahan, blok, RT/RW, dan nomor rumah"
-            maxLength={240}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#006041] transition-colors resize-none"
-          />
-          {errors.address && (
-            <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
-              {errors.address}
-            </p>
-          )}
-        </div>
+        {fulfillmentType === 'delivery' && (
+          <>
+            <div>
+              <label
+                htmlFor="receiver-address"
+                className="block text-xs font-medium text-[#0A1410] mb-1.5"
+              >
+                Alamat Lengkap <span className="text-[#B91C1C]">*</span>
+              </label>
+              <textarea
+                id="receiver-address"
+                rows={2}
+                required
+                value={address}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  onClearError?.('address');
+                }}
+                placeholder="Nama jalan, perumahan, blok, RT/RW, dan nomor rumah"
+                maxLength={240}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#003D29] transition-colors resize-none"
+              />
+              {errors.address && (
+                <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
+                  {errors.address}
+                </p>
+              )}
+            </div>
 
-        <div>
-          <label
-            htmlFor="receiver-landmark"
-            className="block text-xs font-medium text-[#111827] mb-1.5"
-          >
-            Patokan / Warna Pagar / Catatan Kurir{' '}
-            <span className="text-[#B91C1C]">*</span>
-          </label>
-          <input
-            id="receiver-landmark"
-            type="text"
-            required
-            value={landmark}
-            onChange={(e) => {
-              setLandmark(e.target.value);
-              onClearError?.('landmark');
-            }}
-            placeholder="Contoh: Pagar hitam di sebelah masjid, titip satpam"
-            maxLength={180}
-            className="w-full h-11 px-3.5 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#006041] transition-colors"
-          />
-          {errors.landmark && (
-            <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
-              {errors.landmark}
-            </p>
-          )}
-        </div>
+            <div>
+              <label
+                htmlFor="receiver-landmark"
+                className="block text-xs font-medium text-[#0A1410] mb-1.5"
+              >
+                Patokan / Warna Pagar / Catatan Kurir{' '}
+                <span className="text-[#B91C1C]">*</span>
+              </label>
+              <input
+                id="receiver-landmark"
+                type="text"
+                required
+                value={landmark}
+                onChange={(e) => {
+                  setLandmark(e.target.value);
+                  onClearError?.('landmark');
+                }}
+                placeholder="Contoh: Pagar hitam di sebelah masjid, titip satpam"
+                maxLength={180}
+                className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#003D29] transition-colors"
+              />
+              {errors.landmark && (
+                <p role="alert" className="mt-1.5 text-xs text-[#B91C1C]">
+                  {errors.landmark}
+                </p>
+              )}
+            </div>
+          </>
+        )}
       </section>
 
       {/* Section 2: Pin Lokasi Interaktif Leaflet */}
+      {fulfillmentType === 'delivery' && (
       <section
         aria-labelledby="section-delivery-map"
         className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs"
@@ -379,7 +409,7 @@ export function AddressPicker({
           <div>
             <h2
               id="section-delivery-map"
-              className="text-base font-semibold tracking-[-0.02em] text-[#111827]"
+              className="text-base font-semibold tracking-[-0.02em] text-[#0A1410]"
             >
               2. Titik Pin Pengantaran
             </h2>
@@ -391,7 +421,7 @@ export function AddressPicker({
             type="button"
             onClick={handleUseCurrentLocation}
             disabled={isLocating}
-            className="h-10 px-4 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] transition-colors inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 cursor-pointer"
+            className="h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 cursor-pointer"
           >
             {isLocating ? (
               <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
@@ -413,7 +443,7 @@ export function AddressPicker({
         {geoError && (
           <div
             role="alert"
-            className="bg-[#F9FAF8] border border-[#B91C1C]/35 rounded-xl p-3 flex items-start gap-2.5 text-xs text-[#B91C1C]"
+            className="bg-[#F5F7F6] border border-[#B91C1C]/35 rounded-xl p-3 flex items-start gap-2.5 text-xs text-[#B91C1C]"
           >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
             <span>{geoError}</span>
@@ -421,13 +451,13 @@ export function AddressPicker({
         )}
 
         {/* Distance & Shipping Estimate Summary Card */}
-        <div className="bg-[#F9FAF8] border border-[#E5E7EB] rounded-xl p-4 space-y-3">
+        <div className="bg-[#F5F7F6] border border-[#E5E7EB] rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-[#4B5563]">
-              <Route className="w-4 h-4 text-[#006041] shrink-0" strokeWidth={1.5} />
+              <Route className="w-4 h-4 text-[#003D29] shrink-0" strokeWidth={1.5} />
               <span>Jarak Rute dari Outlet Sukamulya</span>
             </div>
-            <span className="font-mono tabular-nums text-xs font-semibold text-[#111827]">
+            <span className="font-mono tabular-nums text-xs font-semibold text-[#0A1410]">
               {isCalculating ? (
                 <span className="inline-flex items-center gap-1.5 text-[#4B5563] font-sans font-normal">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
@@ -443,7 +473,7 @@ export function AddressPicker({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E5E7EB]">
             <div className="flex items-center gap-2 text-xs text-[#4B5563]">
-              <MapPin className="w-4 h-4 text-[#006041] shrink-0" strokeWidth={1.5} />
+              <MapPin className="w-4 h-4 text-[#003D29] shrink-0" strokeWidth={1.5} />
               <span>
                 {shipping?.inRange
                   ? shipping.zoneLabel
@@ -452,7 +482,7 @@ export function AddressPicker({
             </div>
             <span
               className={`font-mono tabular-nums text-sm font-semibold ${
-                shipping && !shipping.inRange ? 'text-[#B91C1C]' : 'text-[#006041]'
+                shipping && !shipping.inRange ? 'text-[#B91C1C]' : 'text-[#003D29]'
               }`}
             >
               {isCalculating
@@ -477,19 +507,24 @@ export function AddressPicker({
 
           {!isCalculating && shipping?.inRange && (
             <div className="pt-2 border-t border-[#E5E7EB] flex items-center justify-between text-[11px] text-[#4B5563]">
-              <span className="inline-flex items-center gap-1.5 text-[#006041] font-medium">
+              <span className="inline-flex items-center gap-1.5 text-[#003D29] font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span>
                   Pin siap ({coords.lat.toFixed(5)}, {coords.lng.toFixed(5)})
                 </span>
               </span>
               <span>
-                {route?.source === 'osrm' ? 'Rute jalan OSRM' : 'Estimasi jalan'}
+                {route?.source === 'mapbox'
+                  ? 'Rute jalan Mapbox'
+                  : route?.source === 'osrm'
+                    ? 'Rute jalan OSRM'
+                    : 'Estimasi jalan'}
               </span>
             </div>
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

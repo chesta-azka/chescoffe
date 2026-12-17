@@ -14,7 +14,7 @@ export interface GuestProfile {
 
 export interface CodEligibilityResult {
   eligible: boolean;
-  reason: 'ok' | 'login_required' | 'over_limit';
+  reason: 'ok' | 'login_required' | 'verification_required' | 'over_limit';
   message: string;
 }
 
@@ -87,18 +87,26 @@ export function saveGuestProfileToStorage(
 
 /**
  * Evaluates whether COD (Bayar di Tempat) is permitted under Chescoffe's Anti-Fiktif policy:
- * 1. User must be logged in.
+ * 1. User must be logged in with a verified email.
  * 2. Grand total must be <= Rp 100.000.
  */
 export function evaluateCodEligibility(
   isLoggedIn: boolean,
-  grandTotal: number
+  grandTotal: number,
+  isEmailVerified = true
 ): CodEligibilityResult {
   if (!isLoggedIn) {
     return {
       eligible: false,
       reason: 'login_required',
       message: 'Login untuk mengaktifkan COD',
+    };
+  }
+  if (!isEmailVerified) {
+    return {
+      eligible: false,
+      reason: 'verification_required',
+      message: 'Verifikasi email Anda untuk mengaktifkan COD & stempel gratis',
     };
   }
   if (!Number.isFinite(grandTotal) || grandTotal > COD_MAX_AMOUNT) {

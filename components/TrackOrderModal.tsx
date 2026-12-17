@@ -64,7 +64,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
         exit={{ opacity: 0 }}
         transition={BACKDROP_TRANSITION}
         onClick={onClose}
-        className="fixed inset-0 bg-[#111827]/45"
+        className="fixed inset-0 bg-[#0A1410]/45 backdrop-blur-md"
       />
 
       <motion.div
@@ -73,20 +73,20 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
         animate="visible"
         exit="exit"
         style={{ transformOrigin: 'center' }}
-        className="relative z-10 w-full max-w-[440px] bg-[#F9FAF8] border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(17,24,39,0.12)]"
+        className="relative z-10 w-full max-w-[440px] bg-[#F5F7F6] border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,61,41,0.16)]"
       >
         <div className="px-6 pt-5 pb-4 bg-white border-b border-[#E5E7EB] flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-[#E6F2EE] flex items-center justify-center shrink-0 mt-0.5">
               <PackageSearch
-                className="w-4 h-4 text-[#006041]"
+                className="w-4 h-4 text-[#003D29]"
                 strokeWidth={1.5}
               />
             </div>
             <div>
               <h2
                 id="track-order-modal-title"
-                className="text-base font-semibold tracking-[-0.02em] text-[#111827]"
+                className="text-base font-semibold tracking-[-0.02em] text-[#0A1410]"
               >
                 Lacak Pesanan
               </h2>
@@ -100,7 +100,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={onClose}
             aria-label="Tutup modal lacak pesanan"
-            className="w-8 h-8 rounded-lg bg-[#F9FAF8] border border-[#E5E7EB] text-[#4B5563] hover:text-[#111827] flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-[#4B5563] hover:text-[#0A1410] flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
@@ -110,7 +110,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
           <div>
             <label
               htmlFor="track-order-code-input"
-              className="block text-xs font-semibold text-[#111827] mb-2"
+              className="block text-xs font-semibold text-[#0A1410] mb-2"
             >
               Kode Pesanan
             </label>
@@ -125,7 +125,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
               placeholder="Contoh: CHES-8492A"
               autoComplete="off"
               autoFocus
-              className="w-full h-12 px-4 rounded-xl bg-white border border-[#E5E7EB] font-mono tabular-nums text-sm tracking-wider uppercase text-[#111827] placeholder:text-[#9CA3AF] placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:border-[#006041] focus:ring-2 focus:ring-[#006041]/15 transition-colors"
+              className="w-full h-12 px-4 rounded-xl bg-white border border-[#E5E7EB] font-mono tabular-nums text-sm tracking-wider uppercase text-[#0A1410] placeholder:text-[#9CA3AF] placeholder:normal-case placeholder:tracking-normal focus:outline-none focus:border-[#003D29] focus:ring-2 focus:ring-[#003D29]/15 transition-colors"
             />
             {error && (
               <p role="alert" className="mt-2 text-xs text-[#B91C1C]">
@@ -136,7 +136,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
 
           <MotionButton
             type="submit"
-            className="w-full h-11 px-4 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full h-11 px-4 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>Lihat Status Pesanan</span>
             <ArrowRight className="w-4 h-4" strokeWidth={1.5} />

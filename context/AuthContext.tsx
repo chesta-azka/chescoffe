@@ -12,6 +12,7 @@ import {
   createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -29,8 +30,13 @@ import {
   isFirebaseConfigured,
 } from '@/lib/firebase/client';
 import { testFirestoreConnection } from '@/lib/firebase/errors';
-import { ensureUserLoyaltyProfile } from '@/lib/firebase/user-profile';
 import {
+  ensureUserLoyaltyProfile,
+  updateUserProfileInFirestore,
+  type ProfileUpdateInput,
+} from '@/lib/firebase/user-profile';
+import {
+  isFirebaseUserEmailVerified,
   mapAuthErrorToGenericMessage,
   normalizeLoyaltyProfile,
 } from '@/lib/loyalty';
@@ -44,6 +50,7 @@ interface AuthContextValue {
   authReady: boolean;
   isSigningIn: boolean;
   authError: string | null;
+  isEmailVerified: boolean;
   isMember: boolean;
   isAdmin: boolean;
   isFirebaseConnected: boolean;
@@ -54,6 +61,9 @@ interface AuthContextValue {
     email: string,
     password: string
   ) => Promise<User | null>;
+  resendVerificationEmail: () => Promise<{ ok: boolean; error?: string }>;
+  reloadCurrentUser: () => Promise<boolean>;
+  saveUserProfile: (input: ProfileUpdateInput) => Promise<UserLoyaltyProfile>;
   sendPasswordReset: (email: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
@@ -78,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [verificationVersion, setVerificationVersion] = useState(0);
 
   useEffect(() => {
     if (!auth) {
@@ -135,13 +146,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Ensure users/{uid} exists and subscribe live to stamp updates
+  // Ensure users/{uid} exists and subscribe live to stamp/profile updates
   useEffect(() => {
     if (!user) {
       return;
     }
 
     let cancelled = false;
+    const verified = isFirebaseUserEmailVerified(user);
 
     void ensureUserLoyaltyProfile(user).then((profile) => {
       if (!cancelled) {
@@ -169,6 +181,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               {
                 email: user.email,
                 displayName: user.displayName,
+                emailVerified: verified,
+                photoURL: user.photoURL,
               }
             )
           );
@@ -186,7 +200,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       unsubscribeProfile();
     };
-  }, [user]);
+  }, [user, verificationVersion]);
 
   const signInWithGoogle = useCallback(async (): Promise<User | null> => {
     setAuthError(null);
@@ -294,6 +308,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             () => {}
           );
         }
+        // Real email verification link sent immediately upon email/password sign-up
+        await sendEmailVerification(result.user).catch((err) => {
+          console.warn('Initial sendEmailVerification failed:', err);
+        });
         setUser(result.user);
         const profile = await ensureUserLoyaltyProfile(
           result.user,
@@ -309,6 +327,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setIsSigningIn(false);
       }
+    },
+    []
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const currentUser = auth?.currentUser;
+    if (!currentUser) {
+      return { ok: false, error: 'Sesi pengguna tidak ditemukan.' };
+    }
+    try {
+      await sendEmailVerification(currentUser);
+      return { ok: true };
+    } catch (error: unknown) {
+      const code = extractAuthErrorCode(error);
+      if (code === 'auth/too-many-requests') {
+        return {
+          ok: false,
+          error: 'Terlalu sering mengirim email. Tunggu sebentar lalu coba lagi.',
+        };
+      }
+      return {
+        ok: false,
+        error: 'Gagal mengirim ulang tautan verifikasi. Coba lagi sebentar.',
+      };
+    }
+  }, []);
+
+  const reloadCurrentUser = useCallback(async (): Promise<boolean> => {
+    const currentUser = auth?.currentUser;
+    if (!currentUser) return false;
+    try {
+      await currentUser.reload();
+      await currentUser.getIdToken(true);
+      const verified = isFirebaseUserEmailVerified(currentUser);
+      setUser(currentUser);
+      setVerificationVersion((v) => v + 1);
+      if (verified) {
+        const profile = await ensureUserLoyaltyProfile(currentUser);
+        setUserProfile(profile);
+      }
+      return verified;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const saveUserProfile = useCallback(
+    async (input: ProfileUpdateInput): Promise<UserLoyaltyProfile> => {
+      const currentUser = auth?.currentUser;
+      if (!currentUser) {
+        throw new Error('Silakan masuk terlebih dahulu untuk memperbarui profil.');
+      }
+      const updated = await updateUserProfileInFirestore(currentUser, input);
+      setUserProfile(updated);
+      return updated;
     },
     []
   );
@@ -381,6 +457,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
   }, []);
 
+  const isEmailVerified = useMemo(
+    () => isFirebaseUserEmailVerified(user),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, verificationVersion]
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -389,12 +471,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authReady,
       isSigningIn,
       authError,
-      isMember: Boolean(user),
-      isAdmin: Boolean(user && isClientAdminEmail(user.email)),
+      isEmailVerified,
+      isMember: Boolean(user && isEmailVerified),
+      isAdmin: Boolean(user && isEmailVerified && isClientAdminEmail(user.email)),
       isFirebaseConnected: isFirebaseConfigured,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
+      resendVerificationEmail,
+      reloadCurrentUser,
+      saveUserProfile,
       sendPasswordReset,
       signOut,
       getIdToken,
@@ -407,9 +493,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authReady,
       isSigningIn,
       authError,
+      isEmailVerified,
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
+      resendVerificationEmail,
+      reloadCurrentUser,
+      saveUserProfile,
       sendPasswordReset,
       signOut,
       getIdToken,

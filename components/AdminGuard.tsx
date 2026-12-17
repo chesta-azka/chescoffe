@@ -33,13 +33,13 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F9FAF8] flex items-center justify-center px-4">
+      <div className="min-h-screen bg-[#F5F7F6] flex items-center justify-center px-4">
         <div className="w-full max-w-[400px] bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
           <Loader2
-            className="w-6 h-6 animate-spin text-[#006041] mx-auto"
+            className="w-6 h-6 animate-spin text-[#003D29] mx-auto"
             strokeWidth={1.5}
           />
-          <p className="mt-3 text-sm font-semibold text-[#111827]">
+          <p className="mt-3 text-sm font-semibold text-[#0A1410]">
             Memeriksa akses admin...
           </p>
           <p className="mt-1 text-xs text-[#4B5563]">
@@ -56,13 +56,13 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
   if (!isAuthorizedAdmin) {
     return (
-      <div className="min-h-screen bg-[#F9FAF8] flex items-center justify-center px-4 py-10">
+      <div className="min-h-screen bg-[#F5F7F6] flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-[420px] bg-white border border-[#E5E7EB] rounded-2xl p-6 sm:p-8 text-center shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
-          <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] flex items-center justify-center mx-auto text-[#006041]">
+          <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] flex items-center justify-center mx-auto text-[#003D29]">
             <ShieldAlert className="w-5 h-5" strokeWidth={1.5} />
           </div>
 
-          <h1 className="mt-4 text-lg font-semibold tracking-[-0.02em] text-[#111827]">
+          <h1 className="mt-4 text-lg font-semibold tracking-[-0.02em] text-[#0A1410]">
             {isFirebaseConnected
               ? 'Akses Ditolak'
               : 'Database Firebase Belum Terhubung'}
@@ -76,10 +76,10 @@ export function AdminGuard({ children }: AdminGuardProps) {
           ) : user ? (
             <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
               Akun{' '}
-              <span className="font-mono text-[#111827]">{user.email}</span>{' '}
+              <span className="font-mono text-[#0A1410]">{user.email}</span>{' '}
               tidak terdaftar sebagai admin Chescoffe. Masuk menggunakan akun
               admin resmi (
-              <span className="font-mono text-[#006041]">
+              <span className="font-mono text-[#003D29]">
                 {process.env.NEXT_PUBLIC_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL}
               </span>
               ) via Email/Password atau Google.
@@ -109,7 +109,7 @@ export function AdminGuard({ children }: AdminGuardProps) {
                     onClick={() => {
                       void signOut();
                     }}
-                    className="w-full h-11 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2"
+                    className="w-full h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2"
                   >
                     <LogOut className="w-4 h-4" strokeWidth={1.5} />
                     <span>Ganti ke Akun Admin</span>
@@ -119,7 +119,7 @@ export function AdminGuard({ children }: AdminGuardProps) {
                 <>
                   <Link
                     href="/login?next=/admin"
-                    className="w-full h-11 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2"
+                    className="w-full h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2"
                   >
                     <Mail className="w-4 h-4" strokeWidth={1.5} />
                     <span>Masuk Admin (Email / Google)</span>
@@ -129,7 +129,7 @@ export function AdminGuard({ children }: AdminGuardProps) {
                     type="button"
                     onClick={signInWithGoogle}
                     disabled={isSigningIn}
-                    className="w-full h-11 rounded-xl bg-[#E6F2EE] text-[#006041] text-xs font-semibold hover:bg-[#D5EAE2] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    className="w-full h-11 rounded-xl bg-[#E6F2EE] text-[#003D29] text-xs font-semibold hover:bg-[#D5EAE2] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isSigningIn ? (
                       <Loader2
@@ -146,7 +146,7 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
             <Link
               href="/"
-              className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center gap-1.5"
+              className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center gap-1.5"
             >
               <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
               <span>Kembali ke Beranda</span>

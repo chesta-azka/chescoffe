@@ -32,8 +32,17 @@
           "type": "string",
           "maxLength": 500
         },
+        "images": {
+          "type": "array"
+        },
+        "variants": {
+          "type": "array"
+        },
         "is_available": {
           "type": "boolean"
+        },
+        "stock": {
+          "type": "integer"
         },
         "is_featured": {
           "type": "boolean"
@@ -125,6 +134,29 @@
         "store_lng": {
           "type": "number"
         },
+        "pickup_gate_name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pickup_gate_lat": {
+          "type": "number"
+        },
+        "pickup_gate_lng": {
+          "type": "number"
+        },
+        "first_buyer_promo_enabled": {
+          "type": "boolean"
+        },
+        "first_buyer_promo_type": {
+          "type": "string",
+          "enum": ["FIXED", "PERCENT"]
+        },
+        "first_buyer_promo_value": {
+          "type": "number"
+        },
+        "first_buyer_promo_max_discount": {
+          "type": "number"
+        },
         "admin_whatsapp": {
           "type": "string",
           "maxLength": 24
@@ -157,7 +189,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer coffee order containing PII (name, phone, address) strictly isolated to owner and admin.",
+      "description": "Server-authoritative customer coffee order containing PII strictly isolated to owner and admin.",
       "type": "object",
       "properties": {
         "order_code": {
@@ -185,6 +217,10 @@
           "minLength": 8,
           "maxLength": 24
         },
+        "customer_email": {
+          "type": "string",
+          "maxLength": 160
+        },
         "is_member": {
           "type": "boolean"
         },
@@ -192,9 +228,16 @@
           "type": "string",
           "enum": ["pickup", "delivery"]
         },
+        "separate_ice": {
+          "type": "boolean"
+        },
         "delivery_address": {
           "type": "string",
           "maxLength": 240
+        },
+        "delivery_landmark": {
+          "type": "string",
+          "maxLength": 180
         },
         "delivery_lat": {
           "type": "number"
@@ -204,6 +247,9 @@
         },
         "distance_km": {
           "type": "number"
+        },
+        "route_source": {
+          "type": "string"
         },
         "item_count": {
           "type": "number"
@@ -217,23 +263,59 @@
         "member_discount_amount": {
           "type": "number"
         },
+        "used_free_drink": {
+          "type": "boolean"
+        },
+        "free_drink_discount_amount": {
+          "type": "number"
+        },
+        "voucher_code": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "voucher_discount_amount": {
+          "type": "number"
+        },
+        "first_buyer_promo_amount": {
+          "type": "number"
+        },
+        "shipping_subsidy_amount": {
+          "type": "number"
+        },
         "delivery_fee": {
           "type": "number"
         },
         "grand_total": {
           "type": "number"
         },
+        "totalHpp": {
+          "type": "number"
+        },
+        "totalSubsidy": {
+          "type": "number"
+        },
+        "estimatedProfit": {
+          "type": "number"
+        },
         "status": {
           "type": "string",
           "enum": [
+            "MENUNGGU",
+            "DITERIMA",
+            "DIBUAT",
+            "SIAP_DIAMBIL",
+            "DITERIMA_KURIR",
+            "KURIR_JALAN",
+            "SELESAI",
+            "DIBATALKAN",
+            "EXPIRED",
+            "PERLU_CEK_ADMIN",
+            "STOK_HABIS_REFUND",
             "MENUNGGU_PEMBAYARAN",
             "PESANAN_MASUK",
             "LAGI_DIPACK",
             "SEDANG_DIRACIK",
-            "KURIR_JALAN",
             "DIANTAR_KURIR",
-            "SELESAI",
-            "DIBATALKAN",
             "pending_payment",
             "confirmed",
             "brewing",
@@ -245,15 +327,41 @@
         },
         "payment_method": {
           "type": "string",
-          "enum": ["qris", "cash", "ewallet"]
+          "enum": ["qris", "cod", "cash", "ewallet"]
         },
         "payment_provider": {
           "type": "string",
           "enum": ["rbpay"]
         },
+        "payment_mode": {
+          "type": "string"
+        },
         "payment_reference": {
           "type": "string",
           "maxLength": 120
+        },
+        "payment_url": {
+          "type": "string"
+        },
+        "qris_string": {
+          "type": "string"
+        },
+        "stockLockedUntil": {
+          "type": "number"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "deliveryProofPhoto": {
+          "type": "string"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "loyalty_stamp_awarded": {
+          "type": "boolean"
         },
         "items_summary": {
           "type": "array"
@@ -292,6 +400,77 @@
         "updated_at"
       ]
     },
+    "PublicTracking": {
+      "title": "PublicTracking",
+      "description": "Anti-OSINT zero-PII public order tracking projection synced by server routes.",
+      "type": "object",
+      "properties": {
+        "order_code": {
+          "type": "string",
+          "pattern": "^(CHES|CHS)-[A-Z0-9]{4,10}$"
+        },
+        "masked_customer_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "MENUNGGU",
+            "DITERIMA",
+            "DIBUAT",
+            "SIAP_DIAMBIL",
+            "DITERIMA_KURIR",
+            "KURIR_JALAN",
+            "SELESAI",
+            "DIBATALKAN",
+            "EXPIRED",
+            "PERLU_CEK_ADMIN",
+            "STOK_HABIS_REFUND",
+            "MENUNGGU_PEMBAYARAN",
+            "PESANAN_MASUK",
+            "LAGI_DIPACK",
+            "SEDANG_DIRACIK",
+            "DIANTAR_KURIR"
+          ]
+        },
+        "fulfillment_type": {
+          "type": "string",
+          "enum": ["pickup", "delivery"]
+        },
+        "separate_ice": { "type": "boolean" },
+        "payment_method": {
+          "type": "string",
+          "enum": ["qris", "cod", "cash", "ewallet"]
+        },
+        "delivery_lat": { "type": "number" },
+        "delivery_lng": { "type": "number" },
+        "distance_km": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "member_discount_amount": { "type": "number" },
+        "free_drink_discount_amount": { "type": "number" },
+        "voucher_code": { "type": "string" },
+        "voucher_discount_amount": { "type": "number" },
+        "first_buyer_promo_amount": { "type": "number" },
+        "delivery_fee": { "type": "number" },
+        "grand_total": { "type": "number" },
+        "deliveryProofPhoto": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "items_summary": { "type": "array" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "order_code",
+        "masked_customer_name",
+        "status",
+        "subtotal",
+        "grand_total",
+        "items_summary",
+        "updated_at"
+      ]
+    },
     "AdminRecord": {
       "title": "AdminRecord",
       "description": "Trusted administrator lookup document.",
@@ -307,20 +486,194 @@
         }
       },
       "required": ["email", "role"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Chescoffe member loyalty card and saved contact details.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stamps": { "type": "integer" },
+        "freeDrinksAvailable": { "type": "integer" },
+        "welcomeBonusClaimed": { "type": "boolean" },
+        "phone": { "type": "string", "maxLength": 24 },
+        "address": { "type": "string", "maxLength": 240 },
+        "landmark": { "type": "string", "maxLength": 180 },
+        "photoURL": { "type": "string", "maxLength": 260000 },
+        "emailVerified": { "type": "boolean" },
+        "isBlacklisted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "stamps", "freeDrinksAvailable", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified customer rating and sanitized review tied 1:1 to a completed orderCode.",
+      "type": "object",
+      "properties": {
+        "orderCode": {
+          "type": "string",
+          "pattern": "^(CHES|CHS)-[A-Z0-9]{4,10}$"
+        },
+        "maskedName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "photoURL": { "type": "string", "maxLength": 260000 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderCode", "maskedName", "rating", "comment", "createdAt"]
+    },
+    "ClaimedPhone": {
+      "title": "ClaimedPhone",
+      "description": "Server-only deduplication registry preventing multi-account welcome stamp bonus abuse.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phone", "claimedAt"]
+    },
+    "IdempotencyKey": {
+      "title": "IdempotencyKey",
+      "description": "Server-only checkout deduplication lock record.",
+      "type": "object",
+      "properties": {
+        "order_code": { "type": "string", "maxLength": 20 },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["order_code", "status", "createdAtMs", "updated_at"]
+    },
+    "ProductSecret": {
+      "title": "ProductSecret",
+      "description": "Server-only HPP modal map per variant isolated from buyer catalog reads.",
+      "type": "object",
+      "properties": {
+        "hppByVariant": { "type": "object" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hppByVariant"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Server-only anti-boncos promo voucher configuration and quota counters.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["FIXED", "PERCENT", "FREE_ONGKIR"] },
+        "value": { "type": "number" },
+        "maxDiscount": { "type": "number" },
+        "minOrder": { "type": "number" },
+        "quota": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["code", "type", "value", "minOrder", "quota", "usedCount", "isActive"]
+    },
+    "PromoBanner": {
+      "title": "PromoBanner",
+      "description": "Storefront promo banner carousel slide managed via Admin dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "badge": { "type": "string", "maxLength": 32 },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "ctaHref": { "type": "string", "maxLength": 160 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subtitle", "badge", "ctaLabel", "ctaHref", "imageUrl", "sortOrder", "isActive"]
+    },
+    "StoreStats": {
+      "title": "StoreStats",
+      "description": "Aggregated public review rating metrics computed server-side.",
+      "type": "object",
+      "properties": {
+        "averageRating": { "type": "number" },
+        "totalReviews": { "type": "integer" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["averageRating", "totalReviews"]
+    },
+    "BlacklistedPhone": {
+      "title": "BlacklistedPhone",
+      "description": "Server-only COD anti-fraud blacklist record.",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "maxLength": 24 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "orderCode": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "blacklistedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phone", "reason", "blacklistedBy"]
     }
   },
   "firestore": {
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Publicly readable Chescoffe beverage catalog managed exclusively by admins."
+      "description": "Publicly readable Chescoffe beverage catalog managed exclusively by server Admin SDK."
+    },
+    "/product_secrets/{productId}": {
+      "schema": { "$ref": "#/entities/ProductSecret" },
+      "description": "Server-only secret HPP per product variant; denied to all client SDK reads/writes."
+    },
+    "/vouchers/{voucherCode}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Server-only anti-boncos voucher records; validated and incremented inside /api/checkout transactions."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/PromoBanner" },
+      "description": "Publicly readable storefront promo carousel slides; Admin SDK writes only."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreStats" },
+      "description": "Server-computed public statistics documents such as settings/stats."
     },
     "/store_settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
-      "description": "Publicly readable Chescoffe store operating status (main) managed exclusively by admins."
+      "description": "Publicly readable Chescoffe store operating status (main) managed exclusively by server Admin SDK."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Private customer orders strictly isolated to the authenticated owner or admin."
+      "description": "Private customer orders strictly isolated to owner/admin reads; mutations strictly server-side."
+    },
+    "/public_tracking/{orderCode}": {
+      "schema": { "$ref": "#/entities/PublicTracking" },
+      "description": "Zero-PII sanitized public order tracking documents; server-side writes only."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Member loyalty stamp profiles and saved delivery info (loyalty fields locked against client writes)."
+    },
+    "/reviews/{orderCode}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Publicly readable verified customer reviews, max 1 per completed orderCode."
+    },
+    "/claimed_phones/{phone}": {
+      "schema": { "$ref": "#/entities/ClaimedPhone" },
+      "description": "Server-only WhatsApp deduplication registry for welcome bonus claims."
+    },
+    "/blacklisted_phones/{phone}": {
+      "schema": { "$ref": "#/entities/BlacklistedPhone" },
+      "description": "Server-only COD anti-fraud phone blacklist."
+    },
+    "/idempotency_keys/{key}": {
+      "schema": { "$ref": "#/entities/IdempotencyKey" },
+      "description": "Server-only checkout idempotency lock records."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

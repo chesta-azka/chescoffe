@@ -24,14 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import {
-  doc,
-  onSnapshot,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { useAuth } from '@/context/AuthContext';
 import { AdminGuard } from '@/components/AdminGuard';
@@ -45,14 +38,12 @@ import {
 } from '@/lib/admin-utils';
 import {
   buildGoogleMapsNavigationLink,
-  buildPublicTrackingPayload,
   formatShortClock,
 } from '@/lib/tracking';
 import {
   buildCourierArrivedWhatsAppLink,
   buildCourierOtwWhatsAppLink,
   compressDeliveryProofImage,
-  computeNextLoyaltyAfterCompletedOrder,
   DELIVERY_GEOFENCE_RADIUS_METERS,
   evaluateDeliveryGeofence,
   resolveDeliveryProofPhotoUrl,
@@ -110,9 +101,18 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [origin, setOrigin] = useState<string>('');
 
-  // Delivery proof photo state (Canvas compressed 800px / 0.6 JPEG)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setOrigin(window.location.origin);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Delivery proof photo state (Canvas compressed 480px WebP <80KB)
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
+  const [proofWebpFile, setProofWebpFile] = useState<File | null>(null);
   const [proofSizeKb, setProofSizeKb] = useState<number | null>(null);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
 
@@ -218,118 +218,34 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     nextStatus: OrderStatus,
     proofUrl?: string | null
   ) => {
-    const idToken = await getIdToken();
-    if (idToken) {
-      const apiRes = await fetch(
-        `/api/admin/orders/${encodeURIComponent(orderCode)}/status`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            status: nextStatus,
-            ...(proofUrl ? { deliveryProofPhoto: proofUrl } : {}),
-          }),
-        }
+    const idToken = (await getIdToken()) || (await getIdToken(true));
+    if (!idToken) {
+      throw new Error(
+        'Sesi admin tidak valid atau belum siap. Silakan muat ulang atau masuk kembali.'
       );
-
-      if (apiRes.ok) {
-        return;
-      }
-      if (apiRes.status !== 503) {
-        const errPayload = (await apiRes.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(
-          errPayload.error || 'Gagal memperbarui status pesanan.'
-        );
-      }
     }
 
-    if (!db) {
-      throw new Error('Sambungan database Firebase sedang diputuskan.');
-    }
-
-    let awardedStamp = false;
-    if (nextStatus === 'SELESAI' && order) {
-      const buyerUid =
-        order.user_id ||
-        (order.customer_uid && order.customer_uid !== 'guest'
-          ? order.customer_uid
-          : null);
-
-      if (buyerUid && !order.loyalty_stamp_awarded) {
-        try {
-          const userRef = doc(db, 'users', buyerUid);
-          await runTransaction(db, async (tx) => {
-            const userSnap = await tx.get(userRef);
-            if (!userSnap.exists()) return;
-            const userData = userSnap.data() as {
-              stamps?: number;
-              freeDrinksAvailable?: number;
-            };
-            const nextLoyalty = computeNextLoyaltyAfterCompletedOrder(
-              Number(userData.stamps ?? 0),
-              Number(userData.freeDrinksAvailable ?? 0)
-            );
-            tx.update(userRef, {
-              stamps: nextLoyalty.nextStamps,
-              freeDrinksAvailable: nextLoyalty.nextFreeDrinksAvailable,
-            });
-          });
-          awardedStamp = true;
-        } catch (loyaltyErr) {
-          console.warn('Loyalty stamp auto-increment skipped:', loyaltyErr);
-        }
-      }
-    }
-
-    const orderUpdate: Record<string, unknown> = {
-      status: nextStatus,
-      updated_at: serverTimestamp(),
-    };
-    if (proofUrl) {
-      orderUpdate.deliveryProofPhoto = proofUrl;
-    }
-    if (nextStatus === 'SELESAI') {
-      orderUpdate.completedAt = serverTimestamp();
-    }
-    if (awardedStamp) {
-      orderUpdate.loyalty_stamp_awarded = true;
-    }
-
-    await updateDoc(doc(db, 'orders', orderCode), orderUpdate);
-
-    if (order) {
-      const publicPayload = buildPublicTrackingPayload({
-        order_code: order.order_code,
-        customer_name: order.customer_name,
-        status: nextStatus,
-        payment_method: order.payment_method,
-        delivery_lat: order.delivery_lat,
-        delivery_lng: order.delivery_lng,
-        distance_km: order.distance_km,
-        subtotal: order.subtotal,
-        member_discount_amount: order.member_discount_amount,
-        free_drink_discount_amount: order.free_drink_discount_amount,
-        delivery_fee: order.delivery_fee,
-        grand_total: order.grand_total,
-        deliveryProofPhoto: proofUrl ?? order.deliveryProofPhoto,
-        items_summary: order.items_summary,
-      });
-
-      await setDoc(
-        doc(db, 'public_tracking', orderCode),
-        {
-          ...publicPayload,
-          ...(nextStatus === 'SELESAI'
-            ? { completedAt: serverTimestamp() }
-            : {}),
-          updated_at: serverTimestamp(),
+    const apiRes = await fetch(
+      `/api/admin/orders/${encodeURIComponent(orderCode)}/status`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
         },
-        { merge: true }
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(proofUrl ? { deliveryProofPhoto: proofUrl } : {}),
+        }),
+      }
+    );
+
+    if (!apiRes.ok) {
+      const errPayload = (await apiRes.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      throw new Error(
+        errPayload.error || 'Gagal memperbarui status pesanan di server.'
       );
     }
   };
@@ -363,13 +279,16 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     setActionError(null);
     setIsCompressingPhoto(true);
     try {
-      const compressed = await compressDeliveryProofImage(file, 800, 0.6);
+      const compressed = await compressDeliveryProofImage(file);
       setProofPreviewUrl(compressed.dataUrl);
+      setProofWebpFile(compressed.file);
       setProofSizeKb(compressed.approxKb);
     } catch (err) {
       console.error('Photo compression error:', err);
       setActionError(
-        'Gagal memproses foto bukti pengantaran. Coba ambil foto ulang.'
+        err instanceof Error
+          ? err.message
+          : 'Gagal memproses foto WebP bukti pengantaran. Coba ambil foto ulang.'
       );
     } finally {
       setIsCompressingPhoto(false);
@@ -394,8 +313,11 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
       // 1. Stop live GPS stream, release Wake Lock, and remove ephemeral RTDB node
       await stopTracking();
 
-      // 2. Upload to Cloudinary if configured, else store compressed JPEG data URL (~60-80 KB)
-      const finalProofUrl = await resolveDeliveryProofPhotoUrl(proofPreviewUrl);
+      // 2. Upload strictly validated WebP to Cloudinary if configured, else lightweight WebP data URL
+      const finalProofUrl = await resolveDeliveryProofPhotoUrl(
+        proofPreviewUrl,
+        proofWebpFile
+      );
 
       // 3. Persist SELESAI + deliveryProofPhoto + completedAt + auto-increment loyalty stamp
       await syncOrderAndPublicTracking('SELESAI', finalProofUrl);
@@ -410,10 +332,9 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     }
   };
 
-  const trackAbsoluteUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/track/${encodeURIComponent(orderCode)}`
-      : `/track/${encodeURIComponent(orderCode)}`;
+  const trackAbsoluteUrl = origin
+    ? `${origin}/track/${encodeURIComponent(orderCode)}`
+    : `/track/${encodeURIComponent(orderCode)}`;
 
   const navMapsUrl = buildGoogleMapsNavigationLink(
     order?.delivery_lat,
@@ -455,22 +376,22 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     geofenceSatisfied;
 
   return (
-    <div className="max-w-[520px] mx-auto min-h-screen bg-[#F9FAF8] border-x border-[#E5E7EB] flex flex-col">
+    <div className="max-w-[520px] mx-auto min-h-screen bg-[#F5F7F6] border-x border-black/5 flex flex-col">
       {/* High-Contrast Sticky Header */}
-      <header className="sticky top-0 z-40 h-16 bg-[#F9FAF8]/95 backdrop-blur-sm border-b border-[#E5E7EB] px-4 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 h-16 bg-white/80 backdrop-blur-md backdrop-saturate-150 border-b border-black/5 px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
             href="/admin"
             aria-label="Kembali ke Dashboard Admin"
-            className="w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] flex items-center justify-center shrink-0 hover:border-[#006041]/40 transition-colors"
+            className="w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#0A1410] flex items-center justify-center shrink-0 hover:border-[#003D29]/40 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
           </Link>
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#006041]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#003D29]">
               Mode Kurir Chescoffe
             </p>
-            <h1 className="font-mono tabular-nums text-sm font-semibold text-[#111827] truncate">
+            <h1 className="font-mono tabular-nums text-sm font-semibold text-[#0A1410] truncate">
               {orderCode}
             </h1>
           </div>
@@ -480,16 +401,16 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
         <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 py-1.5 flex items-center gap-2 shrink-0">
           <span className="relative flex h-2.5 w-2.5">
             {isTracking && (
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#006041] opacity-60" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#003D29] opacity-60" />
             )}
             <span
               className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                isTracking ? 'bg-[#006041]' : 'bg-[#D1D5DB]'
+                isTracking ? 'bg-[#003D29]' : 'bg-[#D1D5DB]'
               }`}
             />
           </span>
           <div className="text-left leading-tight">
-            <p className="text-[11px] font-semibold text-[#111827]">
+            <p className="text-[11px] font-semibold text-[#0A1410]">
               {isTracking ? 'GPS Live' : 'GPS Standby'}
             </p>
             <p className="font-mono tabular-nums text-[10px] text-[#4B5563]">
@@ -514,7 +435,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
         )}
 
         {isTracking && wakeLockActive && (
-          <div className="bg-[#E6F2EE] border border-[#006041]/25 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#006041]">
+          <div className="bg-[#E6F2EE] border border-[#003D29]/25 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#003D29]">
             <span className="inline-flex items-center gap-2 font-semibold">
               <ShieldCheck className="w-4 h-4 shrink-0" strokeWidth={1.5} />
               <span>
@@ -535,7 +456,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
           </div>
         ) : !order ? (
           <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 text-center space-y-3">
-            <p className="text-sm font-semibold text-[#111827]">
+            <p className="text-sm font-semibold text-[#0A1410]">
               Pesanan {orderCode} tidak ditemukan
             </p>
             <p className="text-xs text-[#4B5563]">
@@ -543,7 +464,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
             </p>
             <Link
               href="/admin"
-              className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[#006041] text-white text-xs font-semibold"
+              className="inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[#003D29] text-white text-xs font-semibold"
             >
               Kembali ke Admin
             </Link>
@@ -557,7 +478,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563]">
                     Tujuan Pengantaran
                   </p>
-                  <h2 className="mt-0.5 text-lg font-semibold tracking-[-0.02em] text-[#111827]">
+                  <h2 className="mt-0.5 text-lg font-semibold tracking-[-0.02em] text-[#0A1410]">
                     {order.customer_name}
                   </h2>
                   {order.customer_phone && (
@@ -566,7 +487,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                     </p>
                   )}
                 </div>
-                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-[#E6F2EE] text-[#006041] shrink-0">
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-xl bg-[#E6F2EE] text-[#003D29] shrink-0">
                   {getOrderStatusMeta(order.status).label}
                 </span>
               </div>
@@ -583,12 +504,12 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   </span>
                 </div>
               ) : (
-                <div className="p-3 rounded-xl bg-[#E6F2EE] border border-[#006041]/20 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#006041]">
+                <div className="p-3 rounded-xl bg-[#E6F2EE] border border-[#003D29]/20 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#003D29]">
                     <QrCode className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                     <span>QRIS Lunas (Tidak perlu tagih)</span>
                   </div>
-                  <span className="font-mono tabular-nums text-sm font-semibold text-[#004B32]">
+                  <span className="font-mono tabular-nums text-sm font-semibold text-[#002B1D]">
                     {formatRupiah(order.grand_total)}
                   </span>
                 </div>
@@ -596,9 +517,9 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
 
               {/* Address + Landmark */}
               <div className="space-y-2.5">
-                <div className="flex items-start gap-2.5 text-sm text-[#111827]">
+                <div className="flex items-start gap-2.5 text-sm text-[#0A1410]">
                   <MapPin
-                    className="w-4 h-4 text-[#006041] shrink-0 mt-0.5"
+                    className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
                     strokeWidth={1.5}
                   />
                   <div className="space-y-1">
@@ -606,7 +527,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       {order.delivery_address || 'Alamat belum dicatat'}
                     </p>
                     {order.delivery_landmark && (
-                      <p className="text-xs text-[#006041] bg-[#E6F2EE] px-2.5 py-1.5 rounded-lg inline-block font-medium">
+                      <p className="text-xs text-[#003D29] bg-[#E6F2EE] px-2.5 py-1.5 rounded-lg inline-block font-medium">
                         Patokan / Pagar: {order.delivery_landmark}
                       </p>
                     )}
@@ -614,7 +535,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                 </div>
 
                 {order.items_summary.length > 0 && (
-                  <div className="rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] p-3.5 space-y-2">
+                  <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-3.5 space-y-2">
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#4B5563]">
                       <ReceiptText className="w-3.5 h-3.5" strokeWidth={1.5} />
                       <span>Item &amp; Catatan</span>
@@ -622,7 +543,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                     <div className="space-y-1.5">
                       {order.items_summary.map((item, idx) => (
                         <div key={`${order.order_code}-${idx}`} className="text-xs">
-                          <p className="font-medium text-[#111827]">
+                          <p className="font-medium text-[#0A1410]">
                             <span className="font-mono tabular-nums mr-1.5">
                               {item.quantity}x
                             </span>
@@ -632,7 +553,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                             </span>
                           </p>
                           {item.note && item.note.trim().length > 0 && (
-                            <p className="mt-0.5 text-[11px] text-[#006041] font-medium">
+                            <p className="mt-0.5 text-[11px] text-[#003D29] font-medium">
                               Catatan: {item.note}
                             </p>
                           )}
@@ -650,7 +571,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                     href={navMapsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="h-12 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2"
+                    className="h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2"
                   >
                     <Navigation className="w-4 h-4" strokeWidth={1.5} />
                     <span>Navigasi Google Maps</span>
@@ -664,7 +585,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       href={waOtwUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="h-12 px-3 rounded-xl bg-[#E6F2EE] border border-[#006041]/25 text-xs font-semibold text-[#006041] hover:bg-[#006041] hover:text-white transition-colors flex items-center justify-center gap-1.5 text-center"
+                      className="h-12 px-3 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors flex items-center justify-center gap-1.5 text-center"
                     >
                       <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                       <span>WA: Sedang OTW</span>
@@ -675,7 +596,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       href={waArrivedUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="h-12 px-3 rounded-xl bg-white border border-[#006041]/30 text-xs font-semibold text-[#004B32] hover:bg-[#E6F2EE] transition-colors flex items-center justify-center gap-1.5 text-center"
+                      className="h-12 px-3 rounded-xl bg-white border border-[#003D29]/30 text-xs font-semibold text-[#002B1D] hover:bg-[#E6F2EE] transition-colors flex items-center justify-center gap-1.5 text-center"
                     >
                       <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                       <span>WA: Sudah Sampai</span>
@@ -687,7 +608,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   <a
                     href={telHref}
                     rel="noopener noreferrer"
-                    className="h-11 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center gap-1.5"
+                    className="h-11 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center gap-1.5"
                   >
                     <Phone className="w-4 h-4" strokeWidth={1.5} />
                     <span>Telepon Pembeli</span>
@@ -703,7 +624,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   type="button"
                   disabled={isStarting || isTracking}
                   onClick={handleStartDelivery}
-                  className="w-full h-14 rounded-2xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+                  className="w-full h-14 rounded-2xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer shadow-xs"
                 >
                   {isStarting ? (
                     <Loader2 className="w-5 h-5 animate-spin" strokeWidth={1.5} />
@@ -733,7 +654,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       <p
                         className={`text-sm font-semibold ${
                           geofence.withinRadius
-                            ? 'text-[#006041]'
+                            ? 'text-[#003D29]'
                             : 'text-[#B45309]'
                         }`}
                       >
@@ -756,8 +677,8 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   <span
                     className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold shrink-0 ${
                       geofenceSatisfied
-                        ? 'bg-[#E6F2EE] text-[#006041]'
-                        : 'bg-[#F9FAF8] border border-[#E5E7EB] text-[#4B5563]'
+                        ? 'bg-[#E6F2EE] text-[#003D29]'
+                        : 'bg-[#F5F7F6] border border-[#E5E7EB] text-[#4B5563]'
                     }`}
                   >
                     {geofence.withinRadius
@@ -783,7 +704,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       <button
                         type="button"
                         onClick={() => setEmergencyDrawerOpen(true)}
-                        className="text-xs font-medium text-[#4B5563] hover:text-[#111827] underline underline-offset-4 cursor-pointer"
+                        className="text-xs font-medium text-[#4B5563] hover:text-[#0A1410] underline underline-offset-4 cursor-pointer"
                       >
                         Mode Darurat GPS Meleset
                       </button>
@@ -805,8 +726,8 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                         </button>
                       </div>
                     ) : (
-                      <div className="bg-[#F9FAF8] border border-[#E5E7EB] rounded-xl p-3 space-y-2.5">
-                        <p className="text-xs text-[#111827] leading-relaxed">
+                      <div className="bg-[#F5F7F6] border border-[#E5E7EB] rounded-xl p-3 space-y-2.5">
+                        <p className="text-xs text-[#0A1410] leading-relaxed">
                           Gunakan hanya jika kamu benar-benar sudah berada di depan
                           rumah pembeli namun sinyal GPS HP meleset. Foto bukti antar
                           tetap wajib diambil.
@@ -825,7 +746,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                               setEmergencyConfirmed(true);
                               setEmergencyDrawerOpen(false);
                             }}
-                            className="h-9 rounded-xl bg-[#006041] text-white text-xs font-semibold cursor-pointer"
+                            className="h-9 rounded-xl bg-[#003D29] text-white text-xs font-semibold cursor-pointer"
                           >
                             Konfirmasi Mode Darurat
                           </button>
@@ -841,7 +762,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
             <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-[#111827]">
+                  <p className="text-xs font-semibold text-[#0A1410]">
                     Foto Bukti Pengantaran{' '}
                     <span className="text-[#B91C1C]">*</span>
                   </p>
@@ -851,7 +772,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   </p>
                 </div>
                 {proofSizeKb && (
-                  <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#006041] shrink-0">
+                  <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#003D29] shrink-0">
                     ~{proofSizeKb} KB
                   </span>
                 )}
@@ -869,7 +790,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
 
               {proofPreviewUrl ? (
                 <div className="space-y-2.5">
-                  <div className="relative w-full overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F9FAF8]">
+                  <div className="relative w-full overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F5F7F6]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={proofPreviewUrl}
@@ -882,7 +803,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       type="button"
                       onClick={() => cameraInputRef.current?.click()}
                       disabled={isCompressingPhoto}
-                      className="w-full h-10 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full h-10 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
                       <span>Ambil Ulang Foto</span>
@@ -894,7 +815,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
                   disabled={isCompressingPhoto || isCompleted}
-                  className="w-full h-24 rounded-xl border-2 border-dashed border-[#006041]/35 bg-[#E6F2EE]/45 hover:bg-[#E6F2EE] text-[#006041] transition-colors flex flex-col items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="w-full h-24 rounded-xl border-2 border-dashed border-[#003D29]/35 bg-[#E6F2EE]/45 hover:bg-[#E6F2EE] text-[#003D29] transition-colors flex flex-col items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {isCompressingPhoto ? (
                     <>
@@ -931,8 +852,8 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
             {/* Complete Delivery Action (Requires Geofence <=100m or Confirmed Emergency + Proof Photo) */}
             <section className="space-y-3 pt-1">
               {confirmFinishOpen ? (
-                <div className="bg-white border border-[#006041]/40 rounded-2xl p-4 space-y-3 shadow-xs">
-                  <p className="text-xs font-medium text-[#111827] leading-relaxed">
+                <div className="bg-white border border-[#003D29]/40 rounded-2xl p-4 space-y-3 shadow-xs">
+                  <p className="text-xs font-medium text-[#0A1410] leading-relaxed">
                     Selesaikan pesanan{' '}
                     <span className="font-mono font-semibold">{orderCode}</span>?
                     Live GPS akan berhenti, koordinat RTDB dihapus, foto bukti
@@ -944,7 +865,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       type="button"
                       onClick={() => setConfirmFinishOpen(false)}
                       disabled={isCompleting}
-                      className="h-12 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-semibold text-[#111827] cursor-pointer"
+                      className="h-12 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] cursor-pointer"
                     >
                       Batal
                     </button>
@@ -952,7 +873,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       type="button"
                       onClick={handleCompleteDelivery}
                       disabled={isCompleting}
-                      className="h-12 rounded-xl bg-[#006041] hover:bg-[#004B32] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      className="h-12 rounded-xl bg-[#003D29] hover:bg-[#002B1D] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
                     >
                       {isCompleting ? (
                         <Loader2
@@ -972,7 +893,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                     type="button"
                     disabled={!canCompleteDelivery}
                     onClick={() => setConfirmFinishOpen(true)}
-                    className="w-full h-14 rounded-2xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    className="w-full h-14 rounded-2xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <CheckCircle2 className="w-5 h-5" strokeWidth={1.5} />
                     <span>
@@ -994,7 +915,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
 
               <Link
                 href={`/track/${encodeURIComponent(orderCode)}`}
-                className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#4B5563] hover:text-[#111827] transition-colors flex items-center justify-center gap-1.5"
+                className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#4B5563] hover:text-[#0A1410] transition-colors flex items-center justify-center gap-1.5"
               >
                 <span>Lihat Halaman Tracking Pembeli</span>
                 <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />

@@ -4,6 +4,24 @@ export type TemperatureOption = 'Ice' | 'Hot';
 
 export type SugarLevelOption = 'Normal' | 'Less Sugar' | 'No Sugar';
 
+export type ProductVariantId = 'cup' | '250ml' | '1liter';
+
+export type ProductVariantType = 'CUP' | 'BOTTLE_250' | 'LITER_1';
+
+export interface ProductVariant {
+  id: ProductVariantId;
+  type: ProductVariantType;
+  label: string;
+  price: number;
+  compareAtPrice?: number | null;
+  stock: number;
+  isAvailable: boolean;
+}
+
+export interface AdminProductVariant extends ProductVariant {
+  hpp: number;
+}
+
 export interface ProductOption {
   id: string;
   label: string;
@@ -21,7 +39,10 @@ export interface Product {
   category: ProductCategory;
   base_price: number;
   image_url: string;
+  images?: string[];
+  variants?: ProductVariant[];
   is_available: boolean;
+  stock?: number;
   is_featured: boolean;
   sort_order: number;
   allowed_temperatures: TemperatureOption[];
@@ -31,12 +52,19 @@ export interface Product {
   updated_at?: string;
 }
 
+export interface AdminProduct extends Omit<Product, 'variants'> {
+  variants?: AdminProductVariant[];
+}
+
 export interface CartItem {
   cart_item_id: string;
   product_id: string;
   product_name: string;
   product_image: string;
   category: ProductCategory;
+  variant_id?: ProductVariantId;
+  variant_type?: ProductVariantType;
+  variant_label?: string;
   base_price: number;
   temperature: TemperatureOption;
   sugar_level: SugarLevelOption;
@@ -51,10 +79,14 @@ export type OrderStatus =
   | 'MENUNGGU'
   | 'DITERIMA'
   | 'DIBUAT'
+  | 'SIAP_DIAMBIL'
   | 'DITERIMA_KURIR'
   | 'KURIR_JALAN'
   | 'SELESAI'
   | 'DIBATALKAN'
+  | 'EXPIRED'
+  | 'PERLU_CEK_ADMIN'
+  | 'STOK_HABIS_REFUND'
   | 'MENUNGGU_PEMBAYARAN'
   | 'PESANAN_MASUK'
   | 'LAGI_DIPACK'
@@ -89,20 +121,29 @@ export interface Order {
   is_member?: boolean;
   customer: OrderCustomer;
   fulfillment_type: 'pickup' | 'delivery';
+  separate_ice?: boolean;
   items: CartItem[];
   subtotal: number;
   member_discount_rate: number;
   member_discount_amount: number;
   used_free_drink?: boolean;
   free_drink_discount_amount?: number;
+  voucher_code?: string | null;
+  voucher_discount_amount?: number;
+  first_buyer_promo_amount?: number;
+  shipping_subsidy_amount?: number;
   delivery_fee: number;
   grand_total: number;
+  totalHpp?: number;
+  totalSubsidy?: number;
+  estimatedProfit?: number;
   status: OrderStatus;
   payment_method: 'qris' | 'cod' | 'cash' | 'ewallet';
   payment_provider?: 'rbpay';
   payment_reference?: string;
   payment_url?: string | null;
   qris_string?: string | null;
+  stockLockedUntil?: number | null;
   paid_at?: string | null;
   deliveryProofPhoto?: string | null;
   completedAt?: string | null;
@@ -110,6 +151,22 @@ export interface Order {
   notes?: string;
   created_at: string;
   updated_at: string;
+}
+
+export type VoucherType = 'FIXED' | 'PERCENT' | 'FREE_ONGKIR';
+
+export interface Voucher {
+  code: string;
+  type: VoucherType;
+  value: number;
+  maxDiscount: number | null;
+  minOrder: number;
+  quota: number;
+  usedCount: number;
+  expiresAt: string | null;
+  isActive: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface StoreSettings {
@@ -127,6 +184,13 @@ export interface StoreSettings {
   max_delivery_km: number;
   store_lat: number;
   store_lng: number;
+  pickup_gate_name?: string;
+  pickup_gate_lat?: number;
+  pickup_gate_lng?: number;
+  first_buyer_promo_enabled?: boolean;
+  first_buyer_promo_type?: 'FIXED' | 'PERCENT';
+  first_buyer_promo_value?: number;
+  first_buyer_promo_max_discount?: number;
   admin_whatsapp?: string;
   announcement?: string;
   updated_at?: string;
@@ -152,6 +216,35 @@ export interface UserLoyaltyProfile {
   displayName: string;
   stamps: number;
   freeDrinksAvailable: number;
+  welcomeBonusClaimed?: boolean;
+  phone?: string;
+  address?: string;
+  landmark?: string;
+  photoURL?: string | null;
+  emailVerified?: boolean;
   createdAt?: string | null;
+}
+
+export interface PublicCustomerReview {
+  orderCode: string;
+  maskedName: string;
+  rating: number;
+  comment: string;
+  photoURL?: string | null;
+  createdAtMs: number;
+}
+
+export interface PromoBanner {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  ctaLabel: string;
+  ctaHref: string;
+  imageUrl: string;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 

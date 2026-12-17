@@ -1,7 +1,13 @@
 'use client';
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  type Auth,
+} from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getDatabase, type Database } from 'firebase/database';
 
@@ -38,6 +44,11 @@ if (isFirebaseConfigured) {
     : initializeApp(firebaseConfig);
 
   authInstance = getAuth(firebaseAppInstance);
+  if (typeof window !== 'undefined') {
+    void setPersistence(authInstance, browserLocalPersistence).catch(() => {
+      // Fallback gracefully in private/restricted storage environments
+    });
+  }
 
   dbInstance =
     firestoreDatabaseId && firestoreDatabaseId !== '(default)'

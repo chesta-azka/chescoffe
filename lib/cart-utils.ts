@@ -2,9 +2,12 @@ import type {
   CartItem,
   Product,
   ProductOption,
+  ProductVariant,
+  ProductVariantId,
   SugarLevelOption,
   TemperatureOption,
 } from '@/types';
+import { getDefaultVariantForProduct, inferVariantId, VARIANT_META } from '@/lib/product-variants';
 
 export const MEMBER_DISCOUNT_RATE = 0.1;
 
@@ -71,6 +74,7 @@ export function calculateUnitPrice(
  */
 export function createCartItemKey(params: {
   productId: string;
+  variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
   selectedAddons: Pick<ProductOption, 'id'>[];
@@ -81,7 +85,8 @@ export function createCartItemKey(params: {
     .sort()
     .join(',');
   const normalizedNote = params.note.trim().toLowerCase();
-  return `${params.productId}::${params.temperature}::${params.sugarLevel}::${addonIds}::${normalizedNote}`;
+  const variantKey = params.variantId ?? 'cup';
+  return `${params.productId}::${variantKey}::${params.temperature}::${params.sugarLevel}::${addonIds}::${normalizedNote}`;
 }
 
 /**
@@ -89,6 +94,8 @@ export function createCartItemKey(params: {
  */
 export function buildCartItem(params: {
   product: Product;
+  variant?: ProductVariant;
+  variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
   selectedAddons: ProductOption[];
@@ -100,11 +107,31 @@ export function buildCartItem(params: {
   const sortedAddons = [...params.selectedAddons].sort((a, b) =>
     a.id.localeCompare(b.id)
   );
-  const unitPrice = calculateUnitPrice(params.product.base_price, sortedAddons);
+
+  const resolvedVariant =
+    params.variant ??
+    (params.variantId && Array.isArray(params.product.variants)
+      ? params.product.variants.find((v) => v.id === params.variantId)
+      : undefined) ??
+    (Array.isArray(params.product.variants) && params.product.variants.length > 0
+      ? getDefaultVariantForProduct(params.product)
+      : undefined);
+
+  const variantId =
+    resolvedVariant?.id ??
+    inferVariantId(params.variantId, params.product.category);
+  const variantMeta = VARIANT_META[variantId];
+  const basePrice =
+    resolvedVariant && Number.isFinite(resolvedVariant.price) && resolvedVariant.price > 0
+      ? resolvedVariant.price
+      : params.product.base_price;
+
+  const unitPrice = calculateUnitPrice(basePrice, sortedAddons);
 
   return {
     cart_item_id: createCartItemKey({
       productId: params.product.id,
+      variantId,
       temperature: params.temperature,
       sugarLevel: params.sugarLevel,
       selectedAddons: sortedAddons,
@@ -112,9 +139,12 @@ export function buildCartItem(params: {
     }),
     product_id: params.product.id,
     product_name: params.product.name,
-    product_image: params.product.image_url,
+    product_image: params.product.images?.[0] || params.product.image_url,
     category: params.product.category,
-    base_price: params.product.base_price,
+    variant_id: variantId,
+    variant_type: resolvedVariant?.type ?? variantMeta.type,
+    variant_label: resolvedVariant?.label ?? variantMeta.defaultLabel,
+    base_price: basePrice,
     temperature: params.temperature,
     sugar_level: params.sugarLevel,
     selected_addons: sortedAddons,
@@ -207,9 +237,13 @@ export function generateOrderCode(): string {
  * Formats a concise human-readable summary of drink customization options.
  */
 export function formatItemOptionsSummary(
-  item: Pick<CartItem, 'temperature' | 'sugar_level' | 'selected_addons'>
+  item: Pick<CartItem, 'variant_label' | 'temperature' | 'sugar_level' | 'selected_addons'>
 ): string {
-  const parts: string[] = [item.temperature, item.sugar_level];
+  const parts: string[] = [];
+  if (item.variant_label) {
+    parts.push(item.variant_label);
+  }
+  parts.push(item.temperature, item.sugar_level);
   if (item.selected_addons.length > 0) {
     parts.push(item.selected_addons.map((addon) => addon.label).join(', '));
   }

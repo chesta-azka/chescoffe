@@ -12,6 +12,8 @@ import type {
   CartItem,
   Product,
   ProductOption,
+  ProductVariant,
+  ProductVariantId,
   SugarLevelOption,
   TemperatureOption,
 } from '@/types';
@@ -28,6 +30,8 @@ const CART_STORAGE_KEY = 'chescoffe_cart_v1';
 
 export interface AddToCartPayload {
   product: Product;
+  variant?: ProductVariant;
+  variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
   selectedAddons: ProductOption[];

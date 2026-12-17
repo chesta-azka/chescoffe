@@ -5,6 +5,7 @@ import {
   type Coordinates,
 } from '@/lib/shipping';
 import { toWhatsAppNumber } from '@/lib/admin-utils';
+import { computeSafeEtaRange } from '@/lib/eta';
 
 export const COURIER_THROTTLE_MS = 4000;
 export const ORDER_CODE_REGEX = /^(CHES|CHS)-[A-Z0-9]{4,10}$/;
@@ -16,6 +17,7 @@ export interface TrackingStepDefinition {
     | 'MENUNGGU'
     | 'DITERIMA'
     | 'DIBUAT'
+    | 'SIAP_DIAMBIL'
     | 'DITERIMA_KURIR'
     | 'KURIR_JALAN'
     | 'SELESAI';
@@ -53,6 +55,34 @@ export const TRACKING_STEPS: readonly TrackingStepDefinition[] = [
     key: 'SELESAI',
     title: 'Selesai',
     subtitle: 'Pesanan telah sampai & diterima',
+  },
+] as const;
+
+export const PICKUP_TRACKING_STEPS: readonly TrackingStepDefinition[] = [
+  {
+    key: 'MENUNGGU',
+    title: 'Menunggu',
+    subtitle: 'Menunggu pembayaran QRIS terkonfirmasi',
+  },
+  {
+    key: 'DITERIMA',
+    title: 'Pesanan Diterima',
+    subtitle: 'Pesanan sudah dikonfirmasi kedai',
+  },
+  {
+    key: 'DIBUAT',
+    title: 'Sedang Dibuat',
+    subtitle: 'Barista sedang meracik kopimu',
+  },
+  {
+    key: 'SIAP_DIAMBIL',
+    title: 'Siap Diambil',
+    subtitle: 'Silakan menuju Gerbang Cluster & kabari kami lewat WA',
+  },
+  {
+    key: 'SELESAI',
+    title: 'Selesai',
+    subtitle: 'Pesanan sudah diserahkan di Gerbang Cluster',
   },
 ] as const;
 
@@ -97,6 +127,8 @@ export function roundCoordinate(value: number, decimals = 5): number {
 
 export interface SanitizedTrackingItem {
   product_name: string;
+  variant_id?: string;
+  variant_label?: string;
   temperature: string;
   sugar_level: string;
   selected_addons?: Array<{ id?: string; label: string; price_delta?: number }>;
@@ -106,52 +138,106 @@ export interface SanitizedTrackingItem {
 
 /**
  * Builds a strictly PII-free payload for `public_tracking/{orderCode}`.
- * Explicitly omits customer phone, email, and specific street address/landmark.
+ * Explicitly omits customer phone, email, street address, and admin HPP/profit fields.
  */
 export function buildPublicTrackingPayload(input: {
   order_code: string;
   customer_name: string;
   status: OrderStatus;
+  fulfillment_type?: 'delivery' | 'pickup';
+  separate_ice?: boolean;
   payment_method?: string;
   delivery_lat?: number | null;
   delivery_lng?: number | null;
   distance_km?: number | null;
+  travel_duration_seconds?: number | null;
+  eta_min_minutes?: number | null;
+  eta_max_minutes?: number | null;
+  eta_label?: string | null;
   subtotal: number;
   member_discount_amount?: number;
   free_drink_discount_amount?: number;
+  voucher_code?: string | null;
+  voucher_discount_amount?: number;
+  first_buyer_promo_amount?: number;
   delivery_fee?: number;
   grand_total: number;
   deliveryProofPhoto?: string | null;
   items_summary: SanitizedTrackingItem[];
 }): Record<string, unknown> {
+  const isPickup = input.fulfillment_type === 'pickup';
   const lat =
+    !isPickup &&
     typeof input.delivery_lat === 'number' &&
     isValidCoordinate(input.delivery_lat, input.delivery_lng ?? 0)
       ? roundCoordinate(input.delivery_lat, 5)
       : null;
   const lng =
+    !isPickup &&
     typeof input.delivery_lng === 'number' &&
     isValidCoordinate(input.delivery_lat ?? 0, input.delivery_lng)
       ? roundCoordinate(input.delivery_lng, 5)
       : null;
 
+  const safeDistanceKm =
+    !isPickup &&
+    typeof input.distance_km === 'number' &&
+    Number.isFinite(input.distance_km)
+      ? input.distance_km
+      : null;
+
+  const safeDurationSeconds =
+    !isPickup &&
+    typeof input.travel_duration_seconds === 'number' &&
+    Number.isFinite(input.travel_duration_seconds) &&
+    input.travel_duration_seconds > 0
+      ? Math.round(input.travel_duration_seconds)
+      : null;
+
+  const computedEta = computeSafeEtaRange({
+    fulfillmentType: isPickup ? 'pickup' : 'delivery',
+    status: input.status,
+    durationSeconds: safeDurationSeconds,
+    distanceKm: safeDistanceKm,
+  });
+
   const payload: Record<string, unknown> = {
     order_code: input.order_code,
     masked_customer_name: maskCustomerName(input.customer_name),
     status: input.status,
+    fulfillment_type: isPickup ? 'pickup' : 'delivery',
+    separate_ice: Boolean(input.separate_ice),
     delivery_lat: lat,
     delivery_lng: lng,
-    distance_km:
-      typeof input.distance_km === 'number' && Number.isFinite(input.distance_km)
-        ? input.distance_km
-        : null,
+    distance_km: safeDistanceKm,
+    travel_duration_seconds: safeDurationSeconds,
+    eta_min_minutes:
+      typeof input.eta_min_minutes === 'number' && Number.isFinite(input.eta_min_minutes)
+        ? Math.round(input.eta_min_minutes)
+        : computedEta.minMinutes,
+    eta_max_minutes:
+      typeof input.eta_max_minutes === 'number' && Number.isFinite(input.eta_max_minutes)
+        ? Math.round(input.eta_max_minutes)
+        : computedEta.maxMinutes,
+    eta_label:
+      typeof input.eta_label === 'string' && input.eta_label.trim()
+        ? input.eta_label.trim().slice(0, 80)
+        : computedEta.label,
     subtotal: Number(input.subtotal ?? 0),
     member_discount_amount: Number(input.member_discount_amount ?? 0),
     free_drink_discount_amount: Number(input.free_drink_discount_amount ?? 0),
+    voucher_code:
+      typeof input.voucher_code === 'string' && input.voucher_code.trim()
+        ? input.voucher_code.trim()
+        : null,
+    voucher_discount_amount: Number(input.voucher_discount_amount ?? 0),
+    first_buyer_promo_amount: Number(input.first_buyer_promo_amount ?? 0),
     delivery_fee: Number(input.delivery_fee ?? 0),
     grand_total: Number(input.grand_total ?? 0),
     items_summary: input.items_summary.map((item) => ({
       product_name: String(item.product_name ?? 'Menu Chescoffe').slice(0, 100),
+      ...(item.variant_id ? { variant_id: String(item.variant_id).slice(0, 20) } : {}),
+      ...(item.variant_label ? { variant_label: String(item.variant_label).slice(0, 60) } : {}),
       temperature: String(item.temperature ?? 'Ice').slice(0, 20),
       sugar_level: String(item.sugar_level ?? 'Normal').slice(0, 30),
       selected_addons: Array.isArray(item.selected_addons)
@@ -175,14 +261,18 @@ export function buildPublicTrackingPayload(input: {
 }
 
 /**
- * Maps an OrderStatus string to the 0..5 standardized stepper index.
- * Returns -2 for cancelled orders.
+ * Maps an OrderStatus string to the stepper index (delivery 0..5 or pickup 0..4).
+ * Returns -2 for cancelled/expired/refunded orders.
  */
-export function getTrackingStepIndex(status: OrderStatus | string): number {
+export function getTrackingStepIndex(
+  status: OrderStatus | string,
+  fulfillmentType: 'delivery' | 'pickup' = 'delivery'
+): number {
   switch (status) {
     case 'MENUNGGU':
     case 'MENUNGGU_PEMBAYARAN':
     case 'pending_payment':
+    case 'PERLU_CEK_ADMIN':
       return 0;
     case 'DITERIMA':
     case 'PESANAN_MASUK':
@@ -193,18 +283,22 @@ export function getTrackingStepIndex(status: OrderStatus | string): number {
     case 'SEDANG_DIRACIK':
     case 'brewing':
       return 2;
+    case 'SIAP_DIAMBIL':
+      return 3;
     case 'DITERIMA_KURIR':
     case 'ready_for_pickup':
       return 3;
     case 'KURIR_JALAN':
     case 'DIANTAR_KURIR':
     case 'on_delivery':
-      return 4;
+      return fulfillmentType === 'pickup' ? 3 : 4;
     case 'SELESAI':
     case 'completed':
-      return 5;
+      return fulfillmentType === 'pickup' ? 4 : 5;
     case 'DIBATALKAN':
     case 'cancelled':
+    case 'EXPIRED':
+    case 'STOK_HABIS_REFUND':
       return -2;
     default:
       return 0;
@@ -282,6 +376,24 @@ export function buildAdminSupportWhatsAppLink(
   const waPhone = toWhatsAppNumber(adminPhone || '6281200000000');
   const message = `Halo Admin Chescoffe, saya ingin menanyakan status pesanan saya dengan kode ${orderCode}. Terima kasih.`;
   return `https://wa.me/${encodeURIComponent(waPhone)}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildPickupGateWhatsAppLink(
+  adminPhone: string,
+  orderCode: string
+): string {
+  const waPhone = toWhatsAppNumber(adminPhone || '6281200000000');
+  const message = `Halo Chescoffe, saya sudah di depan Gerbang Cluster untuk mengambil pesanan #${orderCode}.`;
+  return `https://wa.me/${encodeURIComponent(waPhone)}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildWhatsAppSaveTrackingLink(
+  trackingUrl: string,
+  orderCode: string
+): string {
+  const cleanCode = orderCode.trim().toUpperCase();
+  const message = `Simpan link tracking pesanan Chescoffe ${cleanCode}:\n${trackingUrl}`;
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
 export function formatShortClock(epochMs: number | null | undefined): string {

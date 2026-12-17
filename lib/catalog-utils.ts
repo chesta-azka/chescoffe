@@ -38,8 +38,11 @@ export function filterCatalogProducts(
       if (!normalizedQuery) {
         return true;
       }
+      const variantLabels = Array.isArray(product.variants)
+        ? product.variants.map((v) => `${v.label} ${v.id}`).join(' ')
+        : '';
       const searchableText =
-        `${product.name} ${product.description} ${product.category}`.toLowerCase();
+        `${product.name} ${product.description} ${product.category} ${variantLabels}`.toLowerCase();
       return searchableText.includes(normalizedQuery);
     })
     .sort((a, b) => a.sort_order - b.sort_order);

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
-import { verifyAdminRequest } from '@/lib/auth/verifyAdmin';
+import { verifyAdminRequest } from '@/lib/verifyAdmin';
+import { DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
+import { sanitizeTextInput } from '@/lib/security';
 import {
+  isValidCoordinate,
   isValidIndonesianWhatsApp,
   normalizeIndonesianPhone,
 } from '@/lib/shipping';
@@ -28,6 +31,44 @@ export async function PATCH(req: NextRequest) {
       { error: 'Payload JSON tidak valid.' },
       { status: 400 }
     );
+  }
+
+  if (body.seedDefaults === true) {
+    try {
+      await Promise.all([
+        adminDb
+          .collection('store_settings')
+          .doc('main')
+          .set(
+            {
+              ...DEFAULT_STORE_SETTINGS,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+        adminDb
+          .collection('settings')
+          .doc('store')
+          .set(
+            {
+              isOpen: DEFAULT_STORE_SETTINGS.is_open,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+      ]);
+      return NextResponse.json({
+        ok: true,
+        seeded: true,
+        updated_by: auth.admin.email,
+      });
+    } catch (error) {
+      console.error('Admin seed store settings error:', error);
+      return NextResponse.json(
+        { error: 'Gagal menyinkronkan pengaturan awal toko.' },
+        { status: 500 }
+      );
+    }
   }
 
   const updatePayload: Record<string, unknown> = {
@@ -60,6 +101,17 @@ export async function PATCH(req: NextRequest) {
     updatePayload.delivery_base_fee = Math.round(baseFee);
   }
 
+  if (body.max_delivery_km !== undefined) {
+    const maxKm = Number(body.max_delivery_km);
+    if (!Number.isFinite(maxKm) || maxKm < 1 || maxKm > 100) {
+      return NextResponse.json(
+        { error: 'Jarak maksimal pengantaran harus antara 1–100 km.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.max_delivery_km = Math.round(maxKm);
+  }
+
   if (typeof body.admin_whatsapp === 'string') {
     const rawWa = body.admin_whatsapp.trim();
     if (!isValidIndonesianWhatsApp(rawWa)) {
@@ -71,11 +123,96 @@ export async function PATCH(req: NextRequest) {
     updatePayload.admin_whatsapp = normalizeIndonesianPhone(rawWa);
   }
 
+  if (typeof body.pickup_gate_name === 'string') {
+    const gateName = sanitizeTextInput(body.pickup_gate_name, 120);
+    if (gateName.length < 2) {
+      return NextResponse.json(
+        { error: 'Nama titik gerbang pick-up minimal 2 karakter.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.pickup_gate_name = gateName;
+  }
+
+  if (
+    body.pickup_gate_lat !== undefined &&
+    body.pickup_gate_lng !== undefined
+  ) {
+    const lat = Number(body.pickup_gate_lat);
+    const lng = Number(body.pickup_gate_lng);
+    if (!isValidCoordinate(lat, lng)) {
+      return NextResponse.json(
+        { error: 'Koordinat lokasi gerbang pick-up tidak valid.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.pickup_gate_lat = lat;
+    updatePayload.pickup_gate_lng = lng;
+  }
+
+  if (typeof body.first_buyer_promo_enabled === 'boolean') {
+    updatePayload.first_buyer_promo_enabled = body.first_buyer_promo_enabled;
+  }
+
+  if (typeof body.first_buyer_promo_type === 'string') {
+    if (
+      body.first_buyer_promo_type !== 'FIXED' &&
+      body.first_buyer_promo_type !== 'PERCENT'
+    ) {
+      return NextResponse.json(
+        { error: 'Tipe promo order pertama harus FIXED atau PERCENT.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.first_buyer_promo_type = body.first_buyer_promo_type;
+  }
+
+  if (body.first_buyer_promo_value !== undefined) {
+    const val = Number(body.first_buyer_promo_value);
+    if (!Number.isFinite(val) || val < 0 || val > 500000) {
+      return NextResponse.json(
+        { error: 'Nilai promo order pertama tidak valid.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.first_buyer_promo_value = Math.round(val);
+  }
+
+  if (body.first_buyer_promo_max_discount !== undefined) {
+    const maxDisc = Number(body.first_buyer_promo_max_discount);
+    if (!Number.isFinite(maxDisc) || maxDisc < 1000 || maxDisc > 500000) {
+      return NextResponse.json(
+        { error: 'Batas maksimal diskon order pertama minimal Rp 1.000.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.first_buyer_promo_max_discount = Math.round(maxDisc);
+  }
+
   try {
-    await adminDb
-      .collection('store_settings')
-      .doc('main')
-      .set(updatePayload, { merge: true });
+    const writes: Promise<unknown>[] = [
+      adminDb
+        .collection('store_settings')
+        .doc('main')
+        .set(updatePayload, { merge: true }),
+    ];
+
+    if (typeof body.is_open === 'boolean') {
+      writes.push(
+        adminDb
+          .collection('settings')
+          .doc('store')
+          .set(
+            {
+              isOpen: body.is_open,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          )
+      );
+    }
+
+    await Promise.all(writes);
 
     return NextResponse.json({
       ok: true,

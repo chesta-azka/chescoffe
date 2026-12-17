@@ -1,9 +1,11 @@
-import type { OrderStatus } from '@/types';
+import type { OrderStatus, ProductVariantId } from '@/types';
 import { normalizeIndonesianPhone } from '@/lib/shipping';
 
 export interface AdminOrderItem {
   product_id: string;
   product_name: string;
+  variant_id?: ProductVariantId;
+  variant_label?: string;
   temperature: string;
   sugar_level: string;
   selected_addons?: Array<{ id: string; label: string; price_delta?: number }>;
@@ -23,6 +25,7 @@ export interface AdminOrderRecord {
   customer_email?: string | null;
   is_member: boolean;
   fulfillment_type: 'pickup' | 'delivery';
+  separate_ice?: boolean;
   delivery_address: string;
   delivery_landmark?: string;
   delivery_lat?: number | null;
@@ -34,8 +37,15 @@ export interface AdminOrderRecord {
   member_discount_amount: number;
   used_free_drink?: boolean;
   free_drink_discount_amount?: number;
+  voucher_code?: string | null;
+  voucher_discount_amount?: number;
+  first_buyer_promo_amount?: number;
+  shipping_subsidy_amount?: number;
   delivery_fee: number;
   grand_total: number;
+  totalHpp?: number;
+  totalSubsidy?: number;
+  estimatedProfit?: number;
   status: OrderStatus;
   payment_method: string;
   deliveryProofPhoto?: string | null;
@@ -64,6 +74,7 @@ export type StandardOrderStatus =
   | 'MENUNGGU'
   | 'DITERIMA'
   | 'DIBUAT'
+  | 'SIAP_DIAMBIL'
   | 'DITERIMA_KURIR'
   | 'KURIR_JALAN'
   | 'SELESAI';
@@ -82,9 +93,16 @@ export interface NextStatusAction {
   label: string;
 }
 
+export type ExtendedStandardStatus =
+  | StandardOrderStatus
+  | 'DIBATALKAN'
+  | 'EXPIRED'
+  | 'PERLU_CEK_ADMIN'
+  | 'STOK_HABIS_REFUND';
+
 export function normalizeToStandardStatus(
   status: OrderStatus | string
-): StandardOrderStatus | 'DIBATALKAN' {
+): ExtendedStandardStatus {
   switch (status) {
     case 'MENUNGGU':
     case 'MENUNGGU_PEMBAYARAN':
@@ -99,6 +117,8 @@ export function normalizeToStandardStatus(
     case 'SEDANG_DIRACIK':
     case 'brewing':
       return 'DIBUAT';
+    case 'SIAP_DIAMBIL':
+      return 'SIAP_DIAMBIL';
     case 'DITERIMA_KURIR':
     case 'ready_for_pickup':
       return 'DITERIMA_KURIR';
@@ -109,6 +129,12 @@ export function normalizeToStandardStatus(
     case 'SELESAI':
     case 'completed':
       return 'SELESAI';
+    case 'EXPIRED':
+      return 'EXPIRED';
+    case 'PERLU_CEK_ADMIN':
+      return 'PERLU_CEK_ADMIN';
+    case 'STOK_HABIS_REFUND':
+      return 'STOK_HABIS_REFUND';
     case 'DIBATALKAN':
     case 'cancelled':
       return 'DIBATALKAN';
@@ -118,16 +144,22 @@ export function normalizeToStandardStatus(
 }
 
 export function getNextOrderStatusAction(
-  status: OrderStatus | string
+  status: OrderStatus | string,
+  fulfillmentType: 'pickup' | 'delivery' = 'delivery'
 ): NextStatusAction | null {
   const normalized = normalizeToStandardStatus(status);
   switch (normalized) {
     case 'MENUNGGU':
+    case 'PERLU_CEK_ADMIN':
       return { nextStatus: 'DITERIMA', label: 'Terima Pesanan' };
     case 'DITERIMA':
       return { nextStatus: 'DIBUAT', label: 'Mulai Buat Kopi' };
     case 'DIBUAT':
-      return { nextStatus: 'DITERIMA_KURIR', label: 'Serahkan ke Kurir' };
+      return fulfillmentType === 'pickup'
+        ? { nextStatus: 'SIAP_DIAMBIL', label: 'Siap Diambil di Gerbang' }
+        : { nextStatus: 'DITERIMA_KURIR', label: 'Serahkan ke Kurir' };
+    case 'SIAP_DIAMBIL':
+      return { nextStatus: 'SELESAI', label: 'Sudah Diambil Pembeli' };
     case 'DITERIMA_KURIR':
       return { nextStatus: 'KURIR_JALAN', label: 'Kurir Jalan' };
     case 'KURIR_JALAN':
@@ -140,9 +172,11 @@ export function getNextOrderStatusAction(
 const PAID_OR_ACTIVE_STATUSES: ReadonlySet<string> = new Set([
   'DITERIMA',
   'DIBUAT',
+  'SIAP_DIAMBIL',
   'DITERIMA_KURIR',
   'KURIR_JALAN',
   'SELESAI',
+  'PERLU_CEK_ADMIN',
   'PESANAN_MASUK',
   'LAGI_DIPACK',
   'SEDANG_DIRACIK',
@@ -160,49 +194,81 @@ export function getOrderStatusMeta(status: OrderStatus | string): OrderStatusMet
       return {
         label: 'Menunggu',
         textClass: 'text-[#4B5563]',
-        bgClass: 'bg-[#F9FAF8]',
-        borderClass: 'border-[#E5E7EB]',
+        bgClass: 'bg-[#F5F7F6]',
+        borderClass: 'border-black/10',
         dotClass: 'bg-[#9CA3AF]',
       };
     case 'DITERIMA':
       return {
         label: 'Pesanan Diterima',
-        textClass: 'text-[#006041]',
+        textClass: 'text-[#003D29]',
         bgClass: 'bg-[#E6F2EE]',
-        borderClass: 'border-[#006041]/25',
-        dotClass: 'bg-[#006041]',
+        borderClass: 'border-[#003D29]/25',
+        dotClass: 'bg-[#003D29]',
       };
     case 'DIBUAT':
       return {
         label: 'Sedang Dibuat',
-        textClass: 'text-[#111827]',
-        bgClass: 'bg-[#F9FAF8]',
-        borderClass: 'border-[#111827]/25',
-        dotClass: 'bg-[#111827]',
+        textClass: 'text-[#0A1410]',
+        bgClass: 'bg-[#F5F7F6]',
+        borderClass: 'border-[#0A1410]/20',
+        dotClass: 'bg-[#0A1410]',
+      };
+    case 'SIAP_DIAMBIL':
+      return {
+        label: 'Siap Diambil',
+        textClass: 'text-[#003D29]',
+        bgClass: 'bg-[#E6F2EE]',
+        borderClass: 'border-[#003D29]/35',
+        dotClass: 'bg-[#003D29]',
       };
     case 'DITERIMA_KURIR':
       return {
         label: 'Diterima Kurir',
-        textClass: 'text-[#004B32]',
+        textClass: 'text-[#002B1D]',
         bgClass: 'bg-[#E6F2EE]',
-        borderClass: 'border-[#004B32]/30',
-        dotClass: 'bg-[#004B32]',
+        borderClass: 'border-[#002B1D]/30',
+        dotClass: 'bg-[#002B1D]',
       };
     case 'KURIR_JALAN':
       return {
         label: 'Kurir di Jalan',
-        textClass: 'text-[#006041]',
+        textClass: 'text-[#003D29]',
         bgClass: 'bg-[#E6F2EE]',
-        borderClass: 'border-[#006041]/40',
-        dotClass: 'bg-[#006041]',
+        borderClass: 'border-[#003D29]/40',
+        dotClass: 'bg-[#003D29]',
       };
     case 'SELESAI':
       return {
         label: 'Selesai',
-        textClass: 'text-[#006041]',
+        textClass: 'text-[#003D29]',
         bgClass: 'bg-[#E6F2EE]',
-        borderClass: 'border-[#006041]/30',
-        dotClass: 'bg-[#006041]',
+        borderClass: 'border-[#003D29]/30',
+        dotClass: 'bg-[#003D29]',
+      };
+    case 'PERLU_CEK_ADMIN':
+      return {
+        label: 'Perlu Cek Admin',
+        textClass: 'text-[#B45309]',
+        bgClass: 'bg-amber-50',
+        borderClass: 'border-amber-600/30',
+        dotClass: 'bg-[#B45309]',
+      };
+    case 'STOK_HABIS_REFUND':
+      return {
+        label: 'Stok Habis (Refund)',
+        textClass: 'text-[#B91C1C]',
+        bgClass: 'bg-red-50',
+        borderClass: 'border-[#B91C1C]/30',
+        dotClass: 'bg-[#B91C1C]',
+      };
+    case 'EXPIRED':
+      return {
+        label: 'Kedaluwarsa',
+        textClass: 'text-[#6B7280]',
+        bgClass: 'bg-[#F5F7F6]',
+        borderClass: 'border-black/10',
+        dotClass: 'bg-[#6B7280]',
       };
     case 'DIBATALKAN':
       return {
@@ -217,7 +283,11 @@ export function getOrderStatusMeta(status: OrderStatus | string): OrderStatusMet
 
 export function isIncomingOrderStatus(status: OrderStatus | string): boolean {
   const normalized = normalizeToStandardStatus(status);
-  return normalized === 'DITERIMA' || normalized === 'MENUNGGU';
+  return (
+    normalized === 'DITERIMA' ||
+    normalized === 'MENUNGGU' ||
+    normalized === 'PERLU_CEK_ADMIN'
+  );
 }
 
 /**
@@ -229,13 +299,16 @@ export function sortOrdersForAdmin(
 ): AdminOrderRecord[] {
   const priority = (status: OrderStatus): number => {
     const normalized = normalizeToStandardStatus(status);
-    if (normalized === 'DITERIMA') return 0;
-    if (normalized === 'MENUNGGU') return 1;
-    if (normalized === 'DIBUAT') return 2;
-    if (normalized === 'DITERIMA_KURIR') return 3;
-    if (normalized === 'KURIR_JALAN') return 4;
-    if (normalized === 'SELESAI') return 5;
-    return 6;
+    if (normalized === 'PERLU_CEK_ADMIN') return 0;
+    if (normalized === 'DITERIMA') return 1;
+    if (normalized === 'MENUNGGU') return 2;
+    if (normalized === 'DIBUAT') return 3;
+    if (normalized === 'SIAP_DIAMBIL') return 4;
+    if (normalized === 'DITERIMA_KURIR') return 4;
+    if (normalized === 'KURIR_JALAN') return 5;
+    if (normalized === 'STOK_HABIS_REFUND') return 6;
+    if (normalized === 'SELESAI') return 7;
+    return 8;
   };
 
   return [...orders].sort((a, b) => {
@@ -287,6 +360,114 @@ export function computeTodaySummary(
     totalRevenueToday,
     onDeliveryCount,
     pendingPackCount,
+  };
+}
+
+export type ProfitPeriod = 'today' | '7d' | '30d';
+
+export interface ProfitDashboardSummary {
+  period: ProfitPeriod;
+  orderCount: number;
+  totalRevenue: number;
+  totalHpp: number;
+  totalSubsidy: number;
+  totalCostAndSubsidy: number;
+  estimatedNetProfit: number;
+  marginPercent: number;
+  includedOrders: AdminOrderRecord[];
+}
+
+export function isUrgentOrderStatus(status: OrderStatus | string): boolean {
+  const normalized = normalizeToStandardStatus(status);
+  return (
+    normalized === 'PERLU_CEK_ADMIN' || normalized === 'STOK_HABIS_REFUND'
+  );
+}
+
+/**
+ * Pure profit analytics aggregator for Admin Profit Tab across Hari Ini, 7 Hari, & 30 Hari.
+ * Includes only paid/active/completed orders (excludes MENUNGGU, EXPIRED, DIBATALKAN, STOK_HABIS_REFUND).
+ */
+export function computeProfitDashboardMetrics(
+  orders: readonly AdminOrderRecord[],
+  period: ProfitPeriod,
+  now: Date = new Date()
+): ProfitDashboardSummary {
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+
+  let windowStartMs = startOfToday;
+  if (period === '7d') {
+    windowStartMs = startOfToday - 6 * 24 * 60 * 60 * 1000;
+  } else if (period === '30d') {
+    windowStartMs = startOfToday - 29 * 24 * 60 * 60 * 1000;
+  }
+
+  let totalRevenue = 0;
+  let totalHpp = 0;
+  let totalSubsidy = 0;
+  let estimatedNetProfit = 0;
+  const includedOrders: AdminOrderRecord[] = [];
+
+  for (const order of orders) {
+    if (order.created_at_ms < windowStartMs) continue;
+    const normalized = normalizeToStandardStatus(order.status);
+    if (
+      normalized === 'MENUNGGU' ||
+      normalized === 'EXPIRED' ||
+      normalized === 'DIBATALKAN' ||
+      normalized === 'STOK_HABIS_REFUND'
+    ) {
+      continue;
+    }
+
+    const rev = Number.isFinite(order.grand_total) ? order.grand_total : 0;
+    const hpp =
+      typeof order.totalHpp === 'number' && Number.isFinite(order.totalHpp)
+        ? order.totalHpp
+        : Math.round(order.subtotal * 0.42);
+    const subsidy =
+      typeof order.totalSubsidy === 'number' &&
+      Number.isFinite(order.totalSubsidy)
+        ? order.totalSubsidy
+        : (order.member_discount_amount ?? 0) +
+          (order.free_drink_discount_amount ?? 0) +
+          (order.voucher_discount_amount ?? 0) +
+          (order.first_buyer_promo_amount ?? 0) +
+          (order.shipping_subsidy_amount ?? 0);
+
+    const net =
+      typeof order.estimatedProfit === 'number' &&
+      Number.isFinite(order.estimatedProfit)
+        ? order.estimatedProfit
+        : rev - hpp - (order.shipping_subsidy_amount ?? 0);
+
+    totalRevenue += rev;
+    totalHpp += hpp;
+    totalSubsidy += subsidy;
+    estimatedNetProfit += net;
+    includedOrders.push(order);
+  }
+
+  includedOrders.sort((a, b) => b.created_at_ms - a.created_at_ms);
+
+  const totalCostAndSubsidy = totalHpp + totalSubsidy;
+  const marginPercent =
+    totalRevenue > 0 ? Math.round((estimatedNetProfit / totalRevenue) * 100) : 0;
+
+  return {
+    period,
+    orderCount: includedOrders.length,
+    totalRevenue,
+    totalHpp,
+    totalSubsidy,
+    totalCostAndSubsidy,
+    estimatedNetProfit,
+    marginPercent,
+    includedOrders,
   };
 }
 

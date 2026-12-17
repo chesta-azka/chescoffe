@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Banknote,
+  Bike,
   Check,
   CheckCircle2,
   Clock,
@@ -20,14 +21,21 @@ import {
   Loader2,
   Lock,
   LogIn,
+  MapPin,
+  MessageCircle,
   Minus,
   Percent,
   Plus,
   QrCode,
   ShieldCheck,
   ShoppingBag,
+  Snowflake,
+  Sparkles,
+  Store,
+  Ticket,
   Trash2,
 } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useStoreCatalog } from '@/hooks/useStoreCatalog';
@@ -37,6 +45,29 @@ import {
   calculateFreeDrinkDiscount,
   evaluateCodEligibility,
 } from '@/lib/guest-profile';
+import {
+  DEFAULT_PICKUP_GATE,
+  evaluateDeliveryRules,
+  ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL,
+} from '@/lib/deliveryRules';
+import {
+  calculateAntiBoncosOrderTotals,
+  normalizeVoucherCode,
+} from '@/lib/vouchers';
+import {
+  buildGoogleMapsNavigationLink,
+  buildWhatsAppSaveTrackingLink,
+} from '@/lib/tracking';
+import {
+  computeSafeEtaRange,
+  readFulfillmentPreference,
+  saveFulfillmentPreference,
+} from '@/lib/eta';
+import { POPOVER_TRANSITION } from '@/lib/motion';
+import {
+  buildOrderItemSummaryText,
+  saveOrderHistoryEntry,
+} from '@/lib/order-history';
 import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
 import { CartDrawer } from '@/components/CartDrawer';
@@ -50,13 +81,30 @@ import {
   type AddressPickerState,
 } from '@/components/AddressPicker';
 
+interface AppliedVoucherState {
+  code: string;
+  productDiscount: number;
+  shippingDiscount: number;
+  totalDiscount: number;
+  label: string;
+}
+
+interface FirstBuyerPromoState {
+  active: boolean;
+  discountAmount: number;
+  label: string;
+}
+
 interface CheckoutApiResponse {
   order_code: string;
   status: string;
+  fulfillment_type?: 'delivery' | 'pickup';
+  separate_ice?: boolean;
   payment_method: 'qris' | 'cod';
   is_member: boolean;
   user_id: string | null;
   used_free_drink?: boolean;
+  voucher_code?: string | null;
   persisted_to_firestore: boolean;
   pricing: {
     item_count: number;
@@ -64,6 +112,8 @@ interface CheckoutApiResponse {
     member_discount_rate: number;
     member_discount_amount: number;
     free_drink_discount_amount?: number;
+    voucher_discount_amount?: number;
+    first_buyer_promo_amount?: number;
     delivery_fee: number;
     grand_total: number;
   };
@@ -71,7 +121,7 @@ interface CheckoutApiResponse {
     distance_km: number;
     billable_km: number;
     zone_label: string;
-    route_source: 'osrm' | 'haversine_fallback';
+    route_source: 'osrm' | 'haversine_fallback' | string;
   };
   payment: {
     provider: 'rbpay';
@@ -91,7 +141,8 @@ interface CheckoutApiResponse {
 export function CheckoutClient() {
   const router = useRouter();
   const { storeSettings } = useStoreCatalog();
-  const { user, isMember, userProfile, getIdToken } = useAuth();
+  const { user, isMember, isEmailVerified, userProfile, getIdToken } =
+    useAuth();
   const {
     items,
     itemCount,
@@ -119,8 +170,41 @@ export function CheckoutClient() {
     AddressPickerErrors & { general?: string }
   >({});
 
+  const [fulfillmentType, setFulfillmentType] = useState<'delivery' | 'pickup'>(
+    'delivery'
+  );
+
+  // Hydrate quick order mode preference chosen from the Home screen
+  useEffect(() => {
+    const pref = readFulfillmentPreference();
+    if (pref) {
+      const timer = window.setTimeout(() => {
+        setFulfillmentType(pref);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
+
+  useEffect(() => {
+    saveFulfillmentPreference(fulfillmentType);
+  }, [fulfillmentType]);
+  const [separateIceOverride, setSeparateIceOverride] = useState<
+    boolean | null
+  >(null);
   const [paymentMethod, setPaymentMethod] = useState<'qris' | 'cod'>('qris');
   const [useFreeDrink, setUseFreeDrink] = useState(false);
+
+  const [voucherInput, setVoucherInput] = useState('');
+  const [appliedVoucher, setAppliedVoucher] =
+    useState<AppliedVoucherState | null>(null);
+  const [voucherLoading, setVoucherLoading] = useState(false);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+
+  const [firstBuyerPromo, setFirstBuyerPromo] = useState<FirstBuyerPromoState>({
+    active: false,
+    discountAmount: 0,
+    label: '',
+  });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutResult, setCheckoutResult] =
@@ -146,32 +230,318 @@ export function CheckoutClient() {
     []
   );
 
-  const freeDrinksAvailable = userProfile?.freeDrinksAvailable ?? 0;
+  const freeDrinksAvailable = isEmailVerified
+    ? (userProfile?.freeDrinksAvailable ?? 0)
+    : 0;
   const freeDrinkDiscount = calculateFreeDrinkDiscount(
     items,
     freeDrinksAvailable,
-    Boolean(user && useFreeDrink)
+    Boolean(user && isEmailVerified && useFreeDrink)
   );
 
-  const shippingInRange = Boolean(addressState.shipping?.inRange);
-  const shippingFee = shippingInRange
-    ? (addressState.shipping?.shippingFee ?? 0)
-    : 0;
+  const distanceKm =
+    addressState.route?.distanceKm ?? addressState.shipping?.distanceKm ?? 0;
 
-  const grandTotal = Math.max(0, finalTotal - freeDrinkDiscount) + shippingFee;
+  const deliveryEval = useMemo(
+    () =>
+      evaluateDeliveryRules({
+        fulfillmentType,
+        distanceKm,
+        subtotal,
+        items: items.map((item) => ({
+          variant_id: item.variant_id,
+          category: item.category,
+          quantity: item.quantity,
+        })),
+      }),
+    [fulfillmentType, distanceKm, subtotal, items]
+  );
+
+  const safeCheckoutEta = computeSafeEtaRange({
+    fulfillmentType,
+    status: 'MENUNGGU',
+    durationSeconds:
+      addressState.route?.durationSeconds ??
+      (typeof addressState.route?.durationMinutes === 'number'
+        ? addressState.route.durationMinutes * 60
+        : null),
+    distanceKm,
+  });
+
+  const separateIce = deliveryEval.separateIceEligible
+    ? (separateIceOverride ?? true)
+    : false;
+
+  const shippingInRange =
+    fulfillmentType === 'pickup' ? true : deliveryEval.inRange;
+  const rawShippingFee = deliveryEval.shippingFee;
+
+  const antiBoncosTotals = useMemo(
+    () =>
+      calculateAntiBoncosOrderTotals({
+        subtotal,
+        deliveryFee: rawShippingFee,
+        freeShippingThresholdSubsidy:
+          deliveryEval.freeShippingThresholdSubsidy,
+        memberDiscountAmount: isMember ? discountAmount : 0,
+        freeDrinkDiscountAmount: freeDrinkDiscount,
+        voucherProductDiscount: appliedVoucher?.productDiscount ?? 0,
+        voucherShippingDiscount: appliedVoucher?.shippingDiscount ?? 0,
+        firstBuyerDiscountAmount: firstBuyerPromo.active
+          ? firstBuyerPromo.discountAmount
+          : 0,
+      }),
+    [
+      subtotal,
+      rawShippingFee,
+      deliveryEval.freeShippingThresholdSubsidy,
+      isMember,
+      discountAmount,
+      freeDrinkDiscount,
+      appliedVoucher,
+      firstBuyerPromo,
+    ]
+  );
+
+  const shippingFee = antiBoncosTotals.effectiveDeliveryFee;
+  const grandTotal = antiBoncosTotals.grandTotal;
   const potentialMemberSavings = Math.round(subtotal * 0.1);
 
-  const codEligibility = evaluateCodEligibility(Boolean(user), grandTotal);
+  const codEligibility = evaluateCodEligibility(
+    Boolean(user),
+    grandTotal,
+    isEmailVerified
+  );
+  const isCodAllowedForFulfillment =
+    fulfillmentType === 'delivery' && codEligibility.eligible;
 
-  // If user selected COD and then cart exceeds Rp 100.000 or logs out, snap back to QRIS
+  // Pick-Up is QRIS-only; Delivery COD falls back to QRIS if ineligible
   const effectivePaymentMethod: 'qris' | 'cod' =
-    paymentMethod === 'cod' && codEligibility.eligible ? 'cod' : 'qris';
+    paymentMethod === 'cod' && isCodAllowedForFulfillment ? 'cod' : 'qris';
+
+  const createIdempotencyKey = () => {
+    if (
+      typeof crypto !== 'undefined' &&
+      typeof crypto.randomUUID === 'function'
+    ) {
+      return `chs-${crypto.randomUUID()}`;
+    }
+    return `chs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  };
+
+  const checkoutFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        items: items.map((item) => ({
+          id: item.product_id,
+          v: item.variant_id ?? 'cup',
+          t: item.temperature,
+          s: item.sugar_level,
+          a: item.selected_addons.map((addon) => addon.id),
+          q: item.quantity,
+          n: item.note,
+        })),
+        fulfillmentType,
+        separateIce,
+        voucherCode: appliedVoucher?.code ?? null,
+        method: effectivePaymentMethod,
+        freeDrink: Boolean(
+          user && isEmailVerified && useFreeDrink && freeDrinksAvailable > 0
+        ),
+        lat: fulfillmentType === 'delivery' ? addressState.coords.lat : null,
+        lng: fulfillmentType === 'delivery' ? addressState.coords.lng : null,
+      }),
+    [
+      addressState.coords.lat,
+      addressState.coords.lng,
+      appliedVoucher?.code,
+      effectivePaymentMethod,
+      freeDrinksAvailable,
+      fulfillmentType,
+      isEmailVerified,
+      items,
+      separateIce,
+      useFreeDrink,
+      user,
+    ]
+  );
+
+  const idempotencyStateRef = useRef<{ fingerprint: string; key: string } | null>(
+    null
+  );
+
+  const getOrCreateIdempotencyKey = useCallback(() => {
+    if (
+      !idempotencyStateRef.current ||
+      idempotencyStateRef.current.fingerprint !== checkoutFingerprint
+    ) {
+      idempotencyStateRef.current = {
+        fingerprint: checkoutFingerprint,
+        key: createIdempotencyKey(),
+      };
+    }
+    return idempotencyStateRef.current.key;
+  }, [checkoutFingerprint]);
 
   const canPay =
     items.length > 0 &&
     !isSubmitting &&
-    !addressState.isCalculating &&
-    shippingInRange;
+    deliveryEval.canCheckout &&
+    (fulfillmentType === 'pickup' || !addressState.isCalculating);
+
+  // Re-validate applied voucher silently if subtotal or base shipping fee changes
+  const appliedVoucherCode = appliedVoucher?.code ?? null;
+  useEffect(() => {
+    if (!appliedVoucherCode || subtotal <= 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch('/api/vouchers/validate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: appliedVoucherCode,
+            subtotal,
+            deliveryFee: rawShippingFee,
+          }),
+        });
+        const data = (await res.json()) as {
+          valid?: boolean;
+          code?: string;
+          productDiscount?: number;
+          shippingDiscount?: number;
+          totalDiscount?: number;
+          label?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (res.ok && data.valid && data.code) {
+          setAppliedVoucher({
+            code: data.code,
+            productDiscount: Number(data.productDiscount ?? 0),
+            shippingDiscount: Number(data.shippingDiscount ?? 0),
+            totalDiscount: Number(data.totalDiscount ?? 0),
+            label: data.label ?? `Voucher ${data.code}`,
+          });
+          setVoucherError(null);
+        } else {
+          setAppliedVoucher(null);
+          setVoucherError(data.error || 'Voucher tidak lagi memenuhi syarat.');
+        }
+      } catch {
+        // Keep current state on transient network errors
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [appliedVoucherCode, rawShippingFee, subtotal]);
+
+  // Auto-detect First Buyer Promo based on authenticated user or WhatsApp number
+  const isPhoneValidForCheck = isValidIndonesianWhatsApp(addressState.phone);
+  useEffect(() => {
+    if (subtotal <= 0 || (!user && !isPhoneValidForCheck)) {
+      const t = window.setTimeout(() => {
+        setFirstBuyerPromo({ active: false, discountAmount: 0, label: '' });
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (user) {
+          const token = await getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetch('/api/orders/check-first-buyer', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            phone: isPhoneValidForCheck ? addressState.phone : '',
+            subtotal,
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          promo?: FirstBuyerPromoState;
+        };
+        if (!cancelled && data.promo) {
+          setFirstBuyerPromo({
+            active: Boolean(data.promo.active),
+            discountAmount: Number(data.promo.discountAmount ?? 0),
+            label: data.promo.label || 'Promo Order Pertama',
+          });
+        }
+      } catch {
+        // Ignore transient network failure
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addressState.phone, getIdToken, isPhoneValidForCheck, subtotal, user]);
+
+  const handleApplyVoucher = async () => {
+    const cleaned = normalizeVoucherCode(voucherInput);
+    if (!cleaned) {
+      setVoucherError('Masukkan kode voucher terlebih dahulu.');
+      return;
+    }
+    setVoucherLoading(true);
+    setVoucherError(null);
+    try {
+      const res = await fetch('/api/vouchers/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: cleaned,
+          subtotal,
+          deliveryFee: rawShippingFee,
+        }),
+      });
+      const data = (await res.json()) as {
+        valid?: boolean;
+        code?: string;
+        productDiscount?: number;
+        shippingDiscount?: number;
+        totalDiscount?: number;
+        label?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.valid || !data.code) {
+        setAppliedVoucher(null);
+        setVoucherError(data.error || 'Kode voucher tidak dapat digunakan.');
+        return;
+      }
+      setAppliedVoucher({
+        code: data.code,
+        productDiscount: Number(data.productDiscount ?? 0),
+        shippingDiscount: Number(data.shippingDiscount ?? 0),
+        totalDiscount: Number(data.totalDiscount ?? 0),
+        label: data.label ?? `Voucher ${data.code}`,
+      });
+      setVoucherInput(data.code);
+      setVoucherError(null);
+    } catch {
+      setVoucherError('Gagal memeriksa kode voucher. Coba lagi.');
+    } finally {
+      setVoucherLoading(false);
+    }
+  };
+
+  const handleRemoveVoucher = () => {
+    setAppliedVoucher(null);
+    setVoucherError(null);
+    setVoucherInput('');
+  };
 
   // Auto-poll RBPay / Firestore every 4 seconds after QRIS invoice is shown
   useEffect(() => {
@@ -206,6 +576,10 @@ export function CheckoutClient() {
           window.setTimeout(() => {
             router.push(`/track/${encodeURIComponent(orderCode)}`);
           }, 900);
+        } else if (data.payment_status === 'EXPIRED' && !cancelled) {
+          setPollingStatusText(
+            'Waktu pembayaran QRIS habis. Pesanan dibatalkan otomatis & stok dikembalikan.'
+          );
         }
       } catch {
         // Silent retry on next 4s interval
@@ -262,17 +636,19 @@ export function CheckoutClient() {
       nextErrors.phone =
         'Nomor WhatsApp harus diawali 08... atau 628... (10–14 digit).';
     }
-    if (trimmedAddress.length < 5) {
-      nextErrors.address = 'Alamat lengkap wajib diisi minimal 5 karakter.';
-    }
-    if (trimmedLandmark.length < 3) {
-      nextErrors.landmark =
-        'Patokan / warna pagar wajib diisi agar kurir mudah menemukan rumah.';
-    }
-    if (!addressState.shipping || !addressState.shipping.inRange) {
-      nextErrors.general =
-        addressState.shipping?.outOfRangeMessage ||
-        'Titik pengantaran berada di luar jangkauan pengiriman (maksimal 15 km).';
+    if (fulfillmentType === 'delivery') {
+      if (trimmedAddress.length < 5) {
+        nextErrors.address = 'Alamat lengkap wajib diisi minimal 5 karakter.';
+      }
+      if (trimmedLandmark.length < 3) {
+        nextErrors.landmark =
+          'Patokan / warna pagar wajib diisi agar kurir mudah menemukan rumah.';
+      }
+      if (!deliveryEval.canCheckout) {
+        nextErrors.general =
+          deliveryEval.blockingMessage ||
+          'Titik pengantaran belum memenuhi syarat pengiriman zona.';
+      }
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -282,6 +658,9 @@ export function CheckoutClient() {
 
     setFormErrors({});
     setIsSubmitting(true);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 22000);
 
     try {
       const headers: Record<string, string> = {
@@ -295,14 +674,38 @@ export function CheckoutClient() {
         }
       }
 
+      const orderedSnapshot = items.map((item) => ({
+        product_name: item.product_name,
+        quantity: item.quantity,
+      }));
+
+      const idempotencyKey = getOrCreateIdempotencyKey();
+      const gateLat =
+        typeof storeSettings.pickup_gate_lat === 'number'
+          ? storeSettings.pickup_gate_lat
+          : DEFAULT_PICKUP_GATE.lat;
+      const gateLng =
+        typeof storeSettings.pickup_gate_lng === 'number'
+          ? storeSettings.pickup_gate_lng
+          : DEFAULT_PICKUP_GATE.lng;
+
       const response = await fetch('/api/checkout', {
         method: 'POST',
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
+          idempotencyKey,
+          expected_subtotal: subtotal,
+          fulfillment_type: fulfillmentType,
+          separate_ice: separateIce,
+          voucher_code: appliedVoucher?.code ?? undefined,
           payment_method: effectivePaymentMethod,
-          use_free_drink: Boolean(user && useFreeDrink && freeDrinksAvailable > 0),
+          use_free_drink: Boolean(
+            user && isEmailVerified && useFreeDrink && freeDrinksAvailable > 0
+          ),
           items: items.map((item) => ({
             product_id: item.product_id,
+            variant_id: item.variant_id,
             temperature: item.temperature,
             sugar_level: item.sugar_level,
             addon_ids: item.selected_addons.map((addon) => addon.id),
@@ -312,44 +715,89 @@ export function CheckoutClient() {
           customer: {
             name: trimmedName,
             phone: trimmedPhone,
-            address_detail: trimmedAddress,
-            landmark: trimmedLandmark,
+            address_detail:
+              fulfillmentType === 'pickup'
+                ? storeSettings.pickup_gate_name || DEFAULT_PICKUP_GATE.name
+                : trimmedAddress,
+            landmark:
+              fulfillmentType === 'pickup'
+                ? 'Ambil di Gerbang Cluster'
+                : trimmedLandmark,
           },
           location: {
-            lat: addressState.coords.lat,
-            lng: addressState.coords.lng,
+            lat:
+              fulfillmentType === 'pickup' ? gateLat : addressState.coords.lat,
+            lng:
+              fulfillmentType === 'pickup' ? gateLng : addressState.coords.lng,
           },
         }),
       });
 
-      const data = (await response.json()) as CheckoutApiResponse & {
-        error?: string;
-      };
+      const rawText = await response.text();
+      let parsedData:
+        | (CheckoutApiResponse & { error?: string })
+        | null = null;
+      if (rawText) {
+        try {
+          parsedData = JSON.parse(rawText) as CheckoutApiResponse & {
+            error?: string;
+          };
+        } catch {
+          parsedData = null;
+        }
+      }
 
       if (!response.ok) {
+        const serverMessage =
+          parsedData && typeof parsedData.error === 'string' && parsedData.error.trim()
+            ? parsedData.error.trim()
+            : response.status >= 500
+              ? 'Server mengalami gangguan sementara saat memproses pesanan. Silakan coba beberapa saat lagi.'
+              : `Pesanan tidak dapat diproses (kode ${response.status}). Periksa kembali data pesanan Anda.`;
+        setFormErrors({ general: serverMessage });
+        return;
+      }
+
+      if (!parsedData || !parsedData.order_code) {
         setFormErrors({
           general:
-            data.error ||
-            'Checkout gagal diproses. Mohon periksa kembali data pesanan Anda.',
+            'Respons server tidak lengkap saat membuat pesanan. Coba periksa halaman Pesanan Saya atau ulangi beberapa saat lagi.',
         });
         return;
       }
 
-      clearCart();
+      saveOrderHistoryEntry({
+        orderCode: parsedData.order_code,
+        createdAt: new Date().toISOString(),
+        totalAmount: parsedData.pricing?.grand_total ?? grandTotal,
+        itemSummary: buildOrderItemSummaryText(orderedSnapshot),
+        paymentMethod: parsedData.payment_method,
+        status: parsedData.status || 'MENUNGGU',
+      });
+      window.dispatchEvent(new Event('chescoffe:order-history-updated'));
 
-      if (data.payment_method === 'cod') {
-        router.push(`/track/${encodeURIComponent(data.order_code)}`);
+      clearCart();
+      idempotencyStateRef.current = null;
+
+      if (parsedData.payment_method === 'cod') {
+        router.push(`/track/${encodeURIComponent(parsedData.order_code)}`);
         return;
       }
 
-      setCheckoutResult(data);
+      setCheckoutResult(parsedData);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {
+    } catch (error) {
+      const isTimeout =
+        error instanceof DOMException && error.name === 'AbortError';
+      const isNetworkFailure = error instanceof TypeError;
       setFormErrors({
         general:
-          'Koneksi ke server terputus. Silakan periksa internet Anda dan coba lagi.',
+          isTimeout || isNetworkFailure
+            ? 'Jaringan terputus. Cek koneksi internet Anda lalu coba lagi.'
+            : 'Gagal menghubungi layanan checkout. Silakan coba lagi sebentar.',
       });
     } finally {
+      window.clearTimeout(timeoutId);
       setIsSubmitting(false);
     }
   };
@@ -361,7 +809,7 @@ export function CheckoutClient() {
       : (checkoutResult?.pricing.grand_total ?? 0);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F9FAF8] text-[#111827]">
+    <div className="min-h-screen flex flex-col bg-[#F5F7F6] text-[#0A1410]">
       <Navbar
         isOpen={storeSettings.is_open}
         openHour={storeSettings.open_hour}
@@ -371,10 +819,10 @@ export function CheckoutClient() {
       {checkoutResult && checkoutResult.payment ? (
         <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
           <div className="mb-6">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#006041]">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#003D29]">
               Tagihan QRIS Siap Dibayar
             </p>
-            <h1 className="mt-1.5 text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#111827]">
+            <h1 className="mt-1.5 text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#0A1410]">
               Scan atau Download QRIS RBPay
             </h1>
           </div>
@@ -384,11 +832,11 @@ export function CheckoutClient() {
             <section className="md:col-span-7 bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-5 shadow-xs">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#006041] flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center">
                     <QrCode className="w-4 h-4" strokeWidth={1.5} />
                   </div>
                   <div>
-                    <h2 className="text-sm font-semibold text-[#111827]">
+                    <h2 className="text-sm font-semibold text-[#0A1410]">
                       QRIS Otomatis (RBPay)
                     </h2>
                     <p className="font-mono tabular-nums text-[11px] text-[#4B5563]">
@@ -396,7 +844,7 @@ export function CheckoutClient() {
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#006041]">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29]">
                   {paymentConfirmed ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -412,7 +860,7 @@ export function CheckoutClient() {
               </div>
 
               {/* Direct QRIS PNG Image */}
-              <div className="flex flex-col items-center gap-3 p-5 bg-[#F9FAF8] border border-[#E5E7EB] rounded-2xl">
+              <div className="flex flex-col items-center gap-3 p-5 bg-[#F5F7F6] border border-[#E5E7EB] rounded-2xl">
                 {checkoutResult.payment.qris_image_url ? (
                   <Image
                     src={checkoutResult.payment.qris_image_url}
@@ -434,7 +882,7 @@ export function CheckoutClient() {
                   <p className="text-xs text-[#4B5563]">Nominal Transfer Persis</p>
                   <p
                     data-testid="qris-exact-amount"
-                    className="font-mono tabular-nums text-2xl font-bold text-[#111827]"
+                    className="font-mono tabular-nums text-2xl font-bold text-[#0A1410]"
                   >
                     {formatRupiah(exactPayAmount)}
                   </p>
@@ -442,9 +890,9 @@ export function CheckoutClient() {
               </div>
 
               {/* Highlighted Exact 3-Digit Verification Warning */}
-              <div className="p-3.5 rounded-xl bg-[#E6F2EE] border border-[#006041]/25 flex items-start gap-2.5 text-xs text-[#004B32]">
+              <div className="p-3.5 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 flex items-start gap-2.5 text-xs text-[#002B1D]">
                 <AlertCircle
-                  className="w-4 h-4 text-[#006041] shrink-0 mt-0.5"
+                  className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
                   strokeWidth={1.5}
                 />
                 <p className="leading-relaxed font-medium">
@@ -463,7 +911,7 @@ export function CheckoutClient() {
                   type="button"
                   onClick={handleDownloadQris}
                   disabled={!checkoutResult.payment.qris_image_url}
-                  className="h-12 px-4 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  className="h-12 px-4 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="w-4 h-4" strokeWidth={1.5} />
                   <span>Download QRIS</span>
@@ -472,7 +920,7 @@ export function CheckoutClient() {
                 <MotionButton
                   type="button"
                   onClick={() => handleCopyText(String(exactPayAmount), 'amount')}
-                  className="h-12 px-4 rounded-xl bg-white border border-[#006041] text-[#006041] text-sm font-semibold hover:bg-[#E6F2EE] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="h-12 px-4 rounded-xl bg-white border border-[#003D29] text-[#003D29] text-sm font-semibold hover:bg-[#E6F2EE] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {copiedField === 'amount' ? (
                     <>
@@ -493,7 +941,7 @@ export function CheckoutClient() {
                   href={checkoutResult.payment.payment_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full h-11 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center gap-2"
+                  className="w-full h-11 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center gap-2"
                 >
                   <span>Buka Halaman Pembayaran RBPay</span>
                   <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -504,12 +952,12 @@ export function CheckoutClient() {
               <div className="pt-3 border-t border-[#E5E7EB] flex items-center gap-2.5 text-xs text-[#4B5563]">
                 {paymentConfirmed ? (
                   <CheckCircle2
-                    className="w-4 h-4 text-[#006041] shrink-0"
+                    className="w-4 h-4 text-[#003D29] shrink-0"
                     strokeWidth={1.5}
                   />
                 ) : (
                   <Loader2
-                    className="w-4 h-4 text-[#006041] animate-spin shrink-0"
+                    className="w-4 h-4 text-[#003D29] animate-spin shrink-0"
                     strokeWidth={1.5}
                   />
                 )}
@@ -522,7 +970,7 @@ export function CheckoutClient() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs text-[#4B5563]">Kode Pesanan</p>
-                  <h2 className="mt-1 font-mono tabular-nums text-xl font-semibold tracking-tight text-[#111827]">
+                  <h2 className="mt-1 font-mono tabular-nums text-xl font-semibold tracking-tight text-[#0A1410]">
                     {checkoutResult.order_code}
                   </h2>
                 </div>
@@ -532,12 +980,12 @@ export function CheckoutClient() {
                   onClick={() =>
                     handleCopyText(checkoutResult.order_code, 'order')
                   }
-                  className="h-9 px-3 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="h-9 px-3 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   {copiedField === 'order' ? (
                     <>
                       <Check
-                        className="w-3.5 h-3.5 text-[#006041]"
+                        className="w-3.5 h-3.5 text-[#003D29]"
                         strokeWidth={1.5}
                       />
                       <span>Disalin</span>
@@ -554,13 +1002,13 @@ export function CheckoutClient() {
               <div className="pt-4 border-t border-[#E5E7EB] space-y-2.5 text-xs">
                 <div className="flex justify-between text-[#4B5563]">
                   <span>Subtotal ({checkoutResult.pricing.item_count} item)</span>
-                  <span className="font-mono tabular-nums text-[#111827]">
+                  <span className="font-mono tabular-nums text-[#0A1410]">
                     {formatRupiah(checkoutResult.pricing.subtotal)}
                   </span>
                 </div>
 
                 {checkoutResult.pricing.member_discount_amount > 0 && (
-                  <div className="flex justify-between text-[#006041]">
+                  <div className="flex justify-between text-[#003D29]">
                     <span>Diskon Member 10%</span>
                     <span className="font-mono tabular-nums font-medium">
                       -{formatRupiah(checkoutResult.pricing.member_discount_amount)}
@@ -569,7 +1017,7 @@ export function CheckoutClient() {
                 )}
 
                 {(checkoutResult.pricing.free_drink_discount_amount ?? 0) > 0 && (
-                  <div className="flex justify-between text-[#006041]">
+                  <div className="flex justify-between text-[#003D29]">
                     <span>Voucher Kopi Gratis</span>
                     <span className="font-mono tabular-nums font-medium">
                       -
@@ -580,17 +1028,47 @@ export function CheckoutClient() {
                   </div>
                 )}
 
+                {(checkoutResult.pricing.voucher_discount_amount ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#003D29]">
+                    <span>
+                      Voucher{' '}
+                      {checkoutResult.voucher_code
+                        ? checkoutResult.voucher_code
+                        : ''}
+                    </span>
+                    <span className="font-mono tabular-nums font-medium">
+                      -
+                      {formatRupiah(
+                        checkoutResult.pricing.voucher_discount_amount ?? 0
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {(checkoutResult.pricing.first_buyer_promo_amount ?? 0) > 0 && (
+                  <div className="flex justify-between text-[#003D29]">
+                    <span>Promo Order Pertama</span>
+                    <span className="font-mono tabular-nums font-medium">
+                      -
+                      {formatRupiah(
+                        checkoutResult.pricing.first_buyer_promo_amount ?? 0
+                      )}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex justify-between text-[#4B5563]">
                   <span>
-                    Ongkos Kirim (
-                    {formatDistanceKm(checkoutResult.shipping.distance_km)})
+                    {checkoutResult.fulfillment_type === 'pickup'
+                      ? 'Pick-Up Gerbang Cluster'
+                      : `Ongkos Kirim (${formatDistanceKm(checkoutResult.shipping.distance_km)})`}
                   </span>
-                  <span className="font-mono tabular-nums text-[#111827]">
+                  <span className="font-mono tabular-nums text-[#0A1410]">
                     {formatRupiah(checkoutResult.pricing.delivery_fee)}
                   </span>
                 </div>
 
-                <div className="pt-3 border-t border-[#E5E7EB] flex justify-between items-baseline text-sm font-semibold text-[#111827]">
+                <div className="pt-3 border-t border-[#E5E7EB] flex justify-between items-baseline text-sm font-semibold text-[#0A1410]">
                   <span>Total Pesanan</span>
                   <span className="font-mono tabular-nums text-base">
                     {formatRupiah(checkoutResult.pricing.grand_total)}
@@ -601,15 +1079,31 @@ export function CheckoutClient() {
               <div className="pt-2 space-y-2.5">
                 <MotionLink
                   href={`/track/${encodeURIComponent(checkoutResult.order_code)}`}
-                  className="w-full h-11 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2"
+                  className="w-full h-11 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2"
                 >
                   <span>Pantau Status Pesanan</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
                 </MotionLink>
 
+                <a
+                  href={buildWhatsAppSaveTrackingLink(
+                    typeof window !== 'undefined'
+                      ? `${window.location.origin}/track/${encodeURIComponent(checkoutResult.order_code)}`
+                      : `/track/${encodeURIComponent(checkoutResult.order_code)}`,
+                    checkoutResult.order_code
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="save-tracking-wa-btn"
+                  className="w-full h-11 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors flex items-center justify-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Simpan Link Tracking ke WA Saya</span>
+                </a>
+
                 <Link
                   href="/menu"
-                  className="w-full h-11 rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center"
+                  className="w-full h-11 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center"
                 >
                   Kembali ke Katalog Menu
                 </Link>
@@ -632,10 +1126,10 @@ export function CheckoutClient() {
       ) : items.length === 0 ? (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-16 flex items-center justify-center">
           <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center shadow-xs">
-            <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] text-[#006041] flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center mx-auto">
               <ShoppingBag className="w-5 h-5" strokeWidth={1.5} />
             </div>
-            <h1 className="mt-4 text-lg font-semibold tracking-[-0.02em] text-[#111827]">
+            <h1 className="mt-4 text-lg font-semibold tracking-[-0.02em] text-[#0A1410]">
               Keranjang masih kosong
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">
@@ -644,7 +1138,7 @@ export function CheckoutClient() {
             </p>
             <MotionLink
               href="/menu"
-              className="mt-6 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors"
+              className="mt-6 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors"
             >
               <span>Jelajahi Menu Chescoffe</span>
               <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
@@ -663,19 +1157,19 @@ export function CheckoutClient() {
               <div>
                 <Link
                   href="/menu"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#006041] transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#003D29] transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>Kembali ke Menu</span>
                 </Link>
-                <h1 className="mt-2 text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#111827]">
+                <h1 className="mt-2 text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#0A1410]">
                   Checkout Pesanan
                 </h1>
               </div>
 
               <div className="flex items-center gap-2 text-xs text-[#4B5563]">
                 <ShieldCheck
-                  className="w-4 h-4 text-[#006041] shrink-0"
+                  className="w-4 h-4 text-[#003D29] shrink-0"
                   strokeWidth={1.5}
                 />
                 <span>Harga &amp; ongkir terverifikasi otomatis di server</span>
@@ -684,14 +1178,292 @@ export function CheckoutClient() {
 
             {/* Responsive 12-Column Checkout Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* LEFT COLUMN (7 cols): AddressPicker + Payment Method Selector */}
+              {/* LEFT COLUMN (7 cols): Segmented Control + AddressPicker + Zone/Pickup + Payment Method */}
               <div className="lg:col-span-7 space-y-6">
+                {/* Apple-Style Segmented Control: Antar ke Alamat vs Ambil di Gerbang */}
+                <div
+                  role="tablist"
+                  aria-label="Metode pengambilan pesanan"
+                  className="bg-white border border-[#E5E7EB] rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 shadow-xs"
+                >
+                  {(
+                    [
+                      {
+                        id: 'delivery' as const,
+                        label: 'Antar ke Alamat',
+                        sub: 'Kurir Langsung',
+                        icon: Bike,
+                      },
+                      {
+                        id: 'pickup' as const,
+                        label: 'Ambil di Gerbang',
+                        sub: 'Gratis Ongkir',
+                        icon: Store,
+                      },
+                    ] as const
+                  ).map((tab) => {
+                    const isActive = fulfillmentType === tab.id;
+                    const Icon = tab.icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        data-testid={`fulfillment-tab-${tab.id}`}
+                        onClick={() => {
+                          setFulfillmentType(tab.id);
+                          setFormErrors((prev) => ({
+                            ...prev,
+                            general: undefined,
+                          }));
+                        }}
+                        className={`relative px-3.5 py-2.5 rounded-xl text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
+                          isActive
+                            ? 'text-white'
+                            : 'text-[#4B5563] hover:text-[#0A1410]'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="checkoutFulfillmentTab"
+                            transition={POPOVER_TRANSITION}
+                            className="absolute inset-0 rounded-xl bg-[#003D29]"
+                          />
+                        )}
+                        <span
+                          className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                            isActive
+                              ? 'bg-white/15 text-white'
+                              : 'bg-[#F5F7F6] text-[#003D29]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" strokeWidth={1.5} />
+                        </span>
+                        <span className="relative z-10 min-w-0">
+                          <span className="block text-xs sm:text-[13px] font-semibold leading-tight truncate">
+                            {tab.label}
+                          </span>
+                          <span
+                            className={`block text-[10px] mt-0.5 ${
+                              isActive ? 'text-[#E6F2EE]' : 'text-[#4B5563]'
+                            }`}
+                          >
+                            {tab.sub}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <AddressPicker
-                  defaultName={user?.displayName ?? ''}
+                  fulfillmentType={fulfillmentType}
+                  defaultName={userProfile?.displayName ?? user?.displayName ?? ''}
+                  defaultPhone={userProfile?.phone ?? ''}
+                  defaultAddress={userProfile?.address ?? ''}
+                  defaultLandmark={userProfile?.landmark ?? ''}
                   errors={formErrors}
                   onClearError={handleClearFieldError}
                   onChange={handleAddressChange}
                 />
+
+                {/* Smart Zone Delivery Card OR Pick-Up Gate Card */}
+                {fulfillmentType === 'pickup' ? (
+                  <section className="bg-white border border-[#003D29]/30 rounded-2xl p-5 sm:p-6 space-y-3.5 shadow-xs">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
+                          <MapPin className="w-5 h-5" strokeWidth={1.5} />
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
+                            Titik Pick-Up Resmi
+                          </p>
+                          <h3 className="mt-0.5 text-sm sm:text-base font-semibold text-[#0A1410]">
+                            {storeSettings.pickup_gate_name ||
+                              DEFAULT_PICKUP_GATE.name}
+                          </h3>
+                          <p className="mt-1 text-xs text-[#4B5563] leading-relaxed">
+                            Bebas ongkir Rp 0 · Semua ukuran (Cup, 250ml, 1 Liter)
+                            tersedia · Pembayaran wajib QRIS.
+                          </p>
+                          <div
+                            data-testid="checkout-eta-badge"
+                            className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] text-xs font-semibold font-mono tabular-nums"
+                          >
+                            <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            <span>{safeCheckoutEta.label}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] shrink-0">
+                        Rp 0
+                      </span>
+                    </div>
+
+                    {buildGoogleMapsNavigationLink(
+                      storeSettings.pickup_gate_lat ?? DEFAULT_PICKUP_GATE.lat,
+                      storeSettings.pickup_gate_lng ?? DEFAULT_PICKUP_GATE.lng
+                    ) && (
+                      <a
+                        href={
+                          buildGoogleMapsNavigationLink(
+                            storeSettings.pickup_gate_lat ??
+                              DEFAULT_PICKUP_GATE.lat,
+                            storeSettings.pickup_gate_lng ??
+                              DEFAULT_PICKUP_GATE.lng
+                          ) ?? '#'
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] underline underline-offset-4"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>Lihat Lokasi Gerbang di Google Maps</span>
+                      </a>
+                    )}
+                  </section>
+                ) : (
+                  <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-3.5 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
+                          Aturan Zona Pengantaran
+                        </p>
+                        <p className="mt-0.5 text-xs sm:text-sm font-semibold text-[#0A1410]">
+                          {addressState.isCalculating
+                            ? 'Menghitung zona jarak rute...'
+                            : deliveryEval.zoneLabel}
+                        </p>
+                      </div>
+                      {!addressState.isCalculating && (
+                        <span
+                          data-testid="delivery-zone-fee"
+                          className={`font-mono tabular-nums text-sm font-semibold ${
+                            deliveryEval.inRange
+                              ? 'text-[#003D29]'
+                              : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {deliveryEval.inRange
+                            ? formatRupiah(deliveryEval.shippingFee)
+                            : 'Di Luar Jangkauan'}
+                        </span>
+                      )}
+                    </div>
+
+                    {!addressState.isCalculating && deliveryEval.inRange && (
+                      <div
+                        data-testid="checkout-eta-badge"
+                        className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#003D29]">
+                          <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <span className="font-mono tabular-nums">
+                            {safeCheckoutEta.label}
+                          </span>
+                        </span>
+                        <span className="text-[11px] text-[#4B5563]">
+                          Termasuk waktu racik barista
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Zona 1 Free Shipping Progress Hint */}
+                    {!addressState.isCalculating &&
+                      deliveryEval.zone === 'ZONE_1' &&
+                      deliveryEval.distanceKm <= 4 &&
+                      subtotal < ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL && (
+                        <div className="rounded-xl bg-[#E6F2EE]/70 border border-[#003D29]/20 px-3.5 py-2.5 text-xs text-[#002B1D]">
+                          Tambah belanja{' '}
+                          <span className="font-mono tabular-nums font-semibold">
+                            {formatRupiah(
+                              ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL - subtotal
+                            )}
+                          </span>{' '}
+                          lagi untuk dapat <strong>Gratis Ongkir Zona 1</strong>{' '}
+                          (≤ 4 km).
+                        </div>
+                      )}
+
+                    {/* Auto Separate Ice Toggle (> 5 km with Cup item) */}
+                    {!addressState.isCalculating &&
+                      deliveryEval.separateIceEligible &&
+                      deliveryEval.canCheckout && (
+                        <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-3.5 flex items-center justify-between gap-3">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <Snowflake
+                              className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
+                              strokeWidth={1.5}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#0A1410]">
+                                Pisah Es Batu (Gratis)
+                              </p>
+                              <p className="text-[11px] text-[#4B5563]">
+                                Jarak &gt; 5 km — es batu dipisah otomatis agar
+                                kopi tidak hambar saat sampai.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={separateIce}
+                            onClick={() =>
+                              setSeparateIceOverride(!separateIce)
+                            }
+                            className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                              separateIce ? 'bg-[#003D29]' : 'bg-[#D1D5DB]'
+                            }`}
+                          >
+                            <span
+                              className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                                separateIce
+                                  ? 'translate-x-5.5'
+                                  : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      )}
+
+                    {/* Zone Blocking Message (Cup >8km, Zone 3 <100k, or >20km) */}
+                    {!addressState.isCalculating &&
+                      !deliveryEval.canCheckout &&
+                      deliveryEval.blockingMessage && (
+                        <div
+                          role="alert"
+                          data-testid="delivery-zone-blocker"
+                          className="rounded-xl bg-[#FEF2F2] border border-[#B91C1C]/35 p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-start gap-2 text-xs text-[#B91C1C] font-medium">
+                            <AlertCircle
+                              className="w-4 h-4 shrink-0 mt-0.5"
+                              strokeWidth={1.5}
+                            />
+                            <span>{deliveryEval.blockingMessage}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setFulfillmentType('pickup')}
+                              className="h-8 px-3 rounded-lg bg-[#003D29] text-white text-[11px] font-semibold hover:bg-[#002B1D] transition-colors cursor-pointer"
+                            >
+                              Pindah ke Ambil di Gerbang (Gratis)
+                            </button>
+                            <Link
+                              href="/menu"
+                              className="h-8 px-3 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#0A1410] hover:border-[#003D29]/40 inline-flex items-center"
+                            >
+                              Ubah Menu di Katalog
+                            </Link>
+                          </div>
+                        </div>
+                      )}
+                  </section>
+                )}
 
                 {/* Section 3: Metode Pembayaran (QRIS Otomatis vs COD Login-Only Anti-Fiktif) */}
                 <section
@@ -701,13 +1473,16 @@ export function CheckoutClient() {
                   <div className="pb-3 border-b border-[#E5E7EB]">
                     <h2
                       id="section-payment-method"
-                      className="text-base font-semibold tracking-[-0.02em] text-[#111827]"
+                      className="text-base font-semibold tracking-[-0.02em] text-[#0A1410]"
                     >
-                      3. Metode Pembayaran
+                      {fulfillmentType === 'pickup'
+                        ? '2. Metode Pembayaran'
+                        : '3. Metode Pembayaran'}
                     </h2>
                     <p className="mt-0.5 text-xs text-[#4B5563]">
-                      Pilih pembayaran QRIS instan atau bayar tunai di tempat (khusus
-                      member login).
+                      {fulfillmentType === 'pickup'
+                        ? 'Pesanan Pick-Up Gerbang Cluster diproses otomatis setelah pembayaran QRIS terkonfirmasi.'
+                        : 'Pilih pembayaran QRIS instan atau bayar tunai di tempat (khusus member login).'}
                     </p>
                   </div>
 
@@ -719,19 +1494,19 @@ export function CheckoutClient() {
                       data-testid="payment-option-qris"
                       className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                         effectivePaymentMethod === 'qris'
-                          ? 'border-[#006041] bg-[#E6F2EE]/55 ring-1 ring-[#006041]'
-                          : 'border-[#E5E7EB] bg-white hover:border-[#006041]/40'
+                          ? 'border-[#003D29] bg-[#E6F2EE]/55 ring-1 ring-[#003D29]'
+                          : 'border-[#E5E7EB] bg-white hover:border-[#003D29]/40'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="w-9 h-9 rounded-xl bg-[#006041] text-white flex items-center justify-center">
+                        <div className="w-9 h-9 rounded-xl bg-[#003D29] text-white flex items-center justify-center">
                           <QrCode className="w-4 h-4" strokeWidth={1.5} />
                         </div>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#006041]">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#003D29]">
                           Otomatis
                         </span>
                       </div>
-                      <p className="mt-3 text-sm font-semibold text-[#111827]">
+                      <p className="mt-3 text-sm font-semibold text-[#0A1410]">
                         QRIS Otomatis (RBPay)
                       </p>
                       <p className="mt-1 text-xs text-[#4B5563] leading-relaxed">
@@ -740,19 +1515,19 @@ export function CheckoutClient() {
                       </p>
                     </button>
 
-                    {/* Option 2: COD (Bayar di Tempat — Anti-Fiktif) */}
+                    {/* Option 2: COD (Bayar di Tempat — Anti-Fiktif & Disabled on Pick-Up) */}
                     <div
                       className={`p-4 rounded-2xl border transition-all ${
-                        !codEligibility.eligible
-                          ? 'border-[#E5E7EB] bg-[#F9FAF8] opacity-85'
+                        !isCodAllowedForFulfillment
+                          ? 'border-[#E5E7EB] bg-[#F5F7F6] opacity-85'
                           : effectivePaymentMethod === 'cod'
-                            ? 'border-[#006041] bg-[#E6F2EE]/55 ring-1 ring-[#006041]'
-                            : 'border-[#E5E7EB] bg-white hover:border-[#006041]/40'
+                            ? 'border-[#003D29] bg-[#E6F2EE]/55 ring-1 ring-[#003D29]'
+                            : 'border-[#E5E7EB] bg-white hover:border-[#003D29]/40'
                       }`}
                     >
                       <button
                         type="button"
-                        disabled={!codEligibility.eligible}
+                        disabled={!isCodAllowedForFulfillment}
                         onClick={() => setPaymentMethod('cod')}
                         data-testid="payment-option-cod"
                         className="w-full text-left disabled:cursor-not-allowed cursor-pointer"
@@ -760,12 +1535,12 @@ export function CheckoutClient() {
                         <div className="flex items-center justify-between gap-2">
                           <div
                             className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                              codEligibility.eligible
-                                ? 'bg-[#006041] text-white'
+                              isCodAllowedForFulfillment
+                                ? 'bg-[#003D29] text-white'
                                 : 'bg-[#E5E7EB] text-[#4B5563]'
                             }`}
                           >
-                            {codEligibility.eligible ? (
+                            {isCodAllowedForFulfillment ? (
                               <Banknote className="w-4 h-4" strokeWidth={1.5} />
                             ) : (
                               <Lock className="w-4 h-4" strokeWidth={1.5} />
@@ -775,29 +1550,42 @@ export function CheckoutClient() {
                             Maks. Rp 100.000
                           </span>
                         </div>
-                        <p className="mt-3 text-sm font-semibold text-[#111827]">
+                        <p className="mt-3 text-sm font-semibold text-[#0A1410]">
                           COD (Bayar di Tempat)
                         </p>
                         <p
                           className={`mt-1 text-xs leading-relaxed ${
-                            codEligibility.eligible
+                            isCodAllowedForFulfillment
                               ? 'text-[#4B5563]'
                               : 'text-[#B45309] font-medium'
                           }`}
                         >
-                          {codEligibility.message}
+                          {fulfillmentType === 'pickup'
+                            ? 'COD tidak tersedia untuk Pick-Up di Gerbang Cluster (Wajib QRIS).'
+                            : codEligibility.message}
                         </p>
                       </button>
 
-                      {codEligibility.reason === 'login_required' && (
-                        <Link
-                          href="/login?next=/checkout"
-                          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#006041] hover:text-[#004B32] underline underline-offset-4"
-                        >
-                          <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          <span>Masuk / Daftar Sekarang</span>
-                        </Link>
-                      )}
+                      {fulfillmentType === 'delivery' &&
+                        codEligibility.reason === 'login_required' && (
+                          <Link
+                            href="/login?next=/checkout"
+                            className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] underline underline-offset-4"
+                          >
+                            <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>Masuk / Daftar Sekarang</span>
+                          </Link>
+                        )}
+                      {fulfillmentType === 'delivery' &&
+                        codEligibility.reason === 'verification_required' && (
+                          <Link
+                            href="/login?next=/checkout"
+                            className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] underline underline-offset-4"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>Verifikasi Email Sekarang</span>
+                          </Link>
+                        )}
                     </div>
                   </div>
                 </section>
@@ -813,7 +1601,7 @@ export function CheckoutClient() {
                     <div className="flex items-baseline gap-2">
                       <h2
                         id="section-order-summary"
-                        className="text-base font-semibold tracking-[-0.02em] text-[#111827]"
+                        className="text-base font-semibold tracking-[-0.02em] text-[#0A1410]"
                       >
                         Ringkasan Pesanan
                       </h2>
@@ -824,7 +1612,7 @@ export function CheckoutClient() {
 
                     <Link
                       href="/menu"
-                      className="text-xs font-medium text-[#006041] hover:text-[#004B32] transition-colors whitespace-nowrap"
+                      className="text-xs font-medium text-[#003D29] hover:text-[#002B1D] transition-colors whitespace-nowrap"
                     >
                       + Tambah Menu
                     </Link>
@@ -837,7 +1625,7 @@ export function CheckoutClient() {
                         key={item.cart_item_id}
                         className="px-5 sm:px-6 py-3.5 flex gap-3"
                       >
-                        <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-[#F9FAF8] border border-[#E5E7EB]/60 shrink-0">
+                        <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-[#F5F7F6] border border-[#E5E7EB]/60 shrink-0">
                           {item.product_image ? (
                             <Image
                               src={item.product_image}
@@ -856,7 +1644,7 @@ export function CheckoutClient() {
 
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-2">
-                            <p className="text-[13px] font-semibold text-[#111827] truncate">
+                            <p className="text-[13px] font-semibold text-[#0A1410] truncate">
                               {item.product_name}
                             </p>
                             <button
@@ -879,11 +1667,11 @@ export function CheckoutClient() {
                           )}
 
                           <div className="mt-2.5 flex items-center justify-between gap-2">
-                            <span className="font-mono tabular-nums text-xs font-semibold text-[#111827] whitespace-nowrap">
+                            <span className="font-mono tabular-nums text-xs font-semibold text-[#0A1410] whitespace-nowrap">
                               {formatRupiah(item.line_total)}
                             </span>
 
-                            <div className="flex items-center h-8 rounded-lg border border-[#E5E7EB] bg-[#F9FAF8]">
+                            <div className="flex items-center h-8 rounded-lg border border-[#E5E7EB] bg-[#F5F7F6]">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -893,11 +1681,11 @@ export function CheckoutClient() {
                                   )
                                 }
                                 aria-label={`Kurangi ${item.product_name}`}
-                                className="w-7 h-full flex items-center justify-center text-[#111827] hover:bg-white rounded-l-lg transition-colors cursor-pointer"
+                                className="w-7 h-full flex items-center justify-center text-[#0A1410] hover:bg-white rounded-l-lg transition-colors cursor-pointer"
                               >
                                 <Minus className="w-3 h-3" strokeWidth={1.5} />
                               </button>
-                              <span className="w-6 text-center font-mono tabular-nums text-xs font-medium text-[#111827]">
+                              <span className="w-6 text-center font-mono tabular-nums text-xs font-medium text-[#0A1410]">
                                 {item.quantity}
                               </span>
                               <button
@@ -909,7 +1697,7 @@ export function CheckoutClient() {
                                   )
                                 }
                                 aria-label={`Tambah ${item.product_name}`}
-                                className="w-7 h-full flex items-center justify-center text-[#111827] hover:bg-white rounded-r-lg transition-colors cursor-pointer"
+                                className="w-7 h-full flex items-center justify-center text-[#0A1410] hover:bg-white rounded-r-lg transition-colors cursor-pointer"
                               >
                                 <Plus className="w-3 h-3" strokeWidth={1.5} />
                               </button>
@@ -922,17 +1710,17 @@ export function CheckoutClient() {
 
                   {/* Logged-In Free Drink Voucher Redemption Toggle */}
                   {user && freeDrinksAvailable > 0 && (
-                    <div className="px-5 sm:px-6 py-3.5 bg-[#E6F2EE] border-t border-[#006041]/20 flex items-center justify-between gap-3">
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#E6F2EE] border-t border-[#003D29]/20 flex items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5 min-w-0">
                         <Gift
-                          className="w-4 h-4 text-[#006041] shrink-0 mt-0.5"
+                          className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
                           strokeWidth={1.5}
                         />
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#004B32]">
+                          <p className="text-xs font-semibold text-[#002B1D]">
                             Gunakan 1 Voucher Kopi Gratis
                           </p>
-                          <p className="text-[11px] text-[#006041]">
+                          <p className="text-[11px] text-[#003D29]">
                             Tersedia {freeDrinksAvailable} voucher dari kartu stempelmu
                           </p>
                         </div>
@@ -943,7 +1731,7 @@ export function CheckoutClient() {
                         aria-checked={useFreeDrink}
                         onClick={() => setUseFreeDrink((v) => !v)}
                         className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
-                          useFreeDrink ? 'bg-[#006041]' : 'bg-[#D1D5DB]'
+                          useFreeDrink ? 'bg-[#003D29]' : 'bg-[#D1D5DB]'
                         }`}
                       >
                         <span
@@ -960,12 +1748,12 @@ export function CheckoutClient() {
                     <div className="px-5 sm:px-6 py-3.5 bg-[#E6F2EE]/60 border-t border-[#E5E7EB] flex items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5 min-w-0">
                         <Percent
-                          className="w-4 h-4 text-[#006041] shrink-0 mt-0.5"
+                          className="w-4 h-4 text-[#003D29] shrink-0 mt-0.5"
                           strokeWidth={1.5}
                         />
-                        <p className="text-xs leading-relaxed text-[#111827]">
+                        <p className="text-xs leading-relaxed text-[#0A1410]">
                           Login untuk hemat{' '}
-                          <span className="font-mono tabular-nums font-semibold text-[#006041] whitespace-nowrap">
+                          <span className="font-mono tabular-nums font-semibold text-[#003D29] whitespace-nowrap">
                             {formatRupiah(potentialMemberSavings)}
                           </span>{' '}
                           (10%) + aktifkan COD &amp; stempel.
@@ -973,7 +1761,7 @@ export function CheckoutClient() {
                       </div>
                       <Link
                         href="/login?next=/checkout"
-                        className="h-8 px-3 rounded-xl bg-white border border-[#006041]/30 text-xs font-semibold text-[#006041] hover:bg-[#E6F2EE] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        className="h-8 px-3 rounded-xl bg-white border border-[#003D29]/30 text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
                         <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
                         <span>Masuk</span>
@@ -981,17 +1769,115 @@ export function CheckoutClient() {
                     </div>
                   )}
 
+                  {/* First-Buyer Auto-Detection Badge */}
+                  {firstBuyerPromo.active && firstBuyerPromo.discountAmount > 0 && (
+                    <div
+                      data-testid="first-buyer-badge"
+                      className="px-5 sm:px-6 py-3 bg-[#E6F2EE] border-t border-[#003D29]/20 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sparkles
+                          className="w-4 h-4 text-[#003D29] shrink-0"
+                          strokeWidth={1.5}
+                        />
+                        <span className="text-xs font-semibold text-[#002B1D] truncate">
+                          Promo Order Pertama Aktif!
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums text-xs font-semibold text-[#003D29] shrink-0">
+                        -{formatRupiah(firstBuyerPromo.discountAmount)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Voucher Code Input Section */}
+                  <div className="px-5 sm:px-6 py-4 border-t border-[#E5E7EB] space-y-2.5 bg-[#F5F7F6]/60">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="checkout-voucher-input"
+                        className="text-xs font-semibold text-[#0A1410] inline-flex items-center gap-1.5"
+                      >
+                        <Ticket className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.5} />
+                        <span>Kode Voucher Promo</span>
+                      </label>
+                      {appliedVoucher && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveVoucher}
+                          className="text-[11px] font-semibold text-[#B91C1C] hover:underline cursor-pointer"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+
+                    {appliedVoucher ? (
+                      <div
+                        data-testid="applied-voucher-chip"
+                        className="rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono tabular-nums text-xs font-semibold text-[#003D29] truncate">
+                            {appliedVoucher.code}
+                          </p>
+                          <p className="text-[11px] text-[#002B1D] truncate">
+                            {appliedVoucher.label}
+                          </p>
+                        </div>
+                        <span className="font-mono tabular-nums text-xs font-semibold text-[#003D29] shrink-0">
+                          -{formatRupiah(appliedVoucher.totalDiscount)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="checkout-voucher-input"
+                          type="text"
+                          value={voucherInput}
+                          onChange={(e) => {
+                            setVoucherInput(e.target.value.toUpperCase());
+                            if (voucherError) setVoucherError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleApplyVoucher();
+                            }
+                          }}
+                          placeholder="Contoh: KOPIHEMAT"
+                          maxLength={32}
+                          className="flex-1 h-10 px-3 rounded-xl bg-white border border-[#E5E7EB] font-mono text-xs uppercase text-[#0A1410] placeholder:font-sans placeholder:normal-case placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#003D29]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleApplyVoucher()}
+                          disabled={voucherLoading}
+                          data-testid="apply-voucher-btn"
+                          className="h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] disabled:opacity-55 transition-colors shrink-0 cursor-pointer"
+                        >
+                          {voucherLoading ? 'Cek...' : 'Pakai'}
+                        </button>
+                      </div>
+                    )}
+
+                    {voucherError && (
+                      <p role="alert" className="text-[11px] text-[#B91C1C]">
+                        {voucherError}
+                      </p>
+                    )}
+                  </div>
+
                   {/* Pricing Breakdown */}
                   <div className="px-5 sm:px-6 py-5 border-t border-[#E5E7EB] space-y-2.5 text-xs">
                     <div className="flex justify-between text-[#4B5563]">
                       <span>Subtotal ({itemCount} item)</span>
-                      <span className="font-mono tabular-nums text-[#111827] whitespace-nowrap">
+                      <span className="font-mono tabular-nums text-[#0A1410] whitespace-nowrap">
                         {formatRupiah(subtotal)}
                       </span>
                     </div>
 
                     {isMember && discountAmount > 0 && (
-                      <div className="flex justify-between text-[#006041]">
+                      <div className="flex justify-between text-[#003D29]">
                         <span>Diskon Member 10%</span>
                         <span className="font-mono tabular-nums font-medium whitespace-nowrap">
                           -{formatRupiah(discountAmount)}
@@ -1000,7 +1886,7 @@ export function CheckoutClient() {
                     )}
 
                     {freeDrinkDiscount > 0 && (
-                      <div className="flex justify-between text-[#006041]">
+                      <div className="flex justify-between text-[#003D29]">
                         <span>Voucher 1 Kopi Gratis</span>
                         <span className="font-mono tabular-nums font-medium whitespace-nowrap">
                           -{formatRupiah(freeDrinkDiscount)}
@@ -1008,20 +1894,55 @@ export function CheckoutClient() {
                       </div>
                     )}
 
+                    {appliedVoucher && appliedVoucher.productDiscount > 0 && (
+                      <div className="flex justify-between text-[#003D29]">
+                        <span>Voucher {appliedVoucher.code}</span>
+                        <span className="font-mono tabular-nums font-medium whitespace-nowrap">
+                          -{formatRupiah(appliedVoucher.productDiscount)}
+                        </span>
+                      </div>
+                    )}
+
+                    {firstBuyerPromo.active &&
+                      firstBuyerPromo.discountAmount > 0 && (
+                        <div className="flex justify-between text-[#003D29]">
+                          <span>{firstBuyerPromo.label}</span>
+                          <span className="font-mono tabular-nums font-medium whitespace-nowrap">
+                            -{formatRupiah(firstBuyerPromo.discountAmount)}
+                          </span>
+                        </div>
+                      )}
+
                     <div className="flex justify-between text-[#4B5563]">
                       <span>
-                        Ongkos Kirim{' '}
-                        {addressState.shipping ? (
-                          <span className="font-mono tabular-nums">
-                            ({formatDistanceKm(addressState.shipping.distanceKm)})
-                          </span>
-                        ) : null}
+                        {fulfillmentType === 'pickup' ? (
+                          'Pick-Up Gerbang Cluster'
+                        ) : (
+                          <>
+                            Ongkos Kirim{' '}
+                            {deliveryEval.inRange && distanceKm > 0 ? (
+                              <span className="font-mono tabular-nums">
+                                ({formatDistanceKm(distanceKm)})
+                              </span>
+                            ) : null}
+                          </>
+                        )}
                       </span>
-                      {addressState.isCalculating ? (
+                      {fulfillmentType === 'delivery' &&
+                      addressState.isCalculating ? (
                         <span className="text-[#4B5563]">Menghitung...</span>
                       ) : shippingInRange ? (
-                        <span className="font-mono tabular-nums text-[#111827] whitespace-nowrap">
-                          {formatRupiah(shippingFee)}
+                        <span className="font-mono tabular-nums text-[#0A1410] whitespace-nowrap">
+                          {appliedVoucher && appliedVoucher.shippingDiscount > 0 ? (
+                            <>
+                              <span className="line-through text-[#9CA3AF] mr-1.5">
+                                {formatRupiah(rawShippingFee)}
+                              </span>
+                              <span>{formatRupiah(shippingFee)}</span>
+                            </>
+                          ) : (
+                            formatRupiah(shippingFee)
+                          )}
                         </span>
                       ) : (
                         <span className="font-medium text-[#B91C1C]">
@@ -1030,13 +1951,20 @@ export function CheckoutClient() {
                       )}
                     </div>
 
+                    {separateIce && (
+                      <div className="flex justify-between text-[#003D29]">
+                        <span>Pisah Es Batu (&gt; 5 km)</span>
+                        <span className="font-semibold">Gratis</span>
+                      </div>
+                    )}
+
                     <div className="pt-3.5 border-t border-[#E5E7EB] flex justify-between items-baseline">
-                      <span className="text-sm font-semibold text-[#111827]">
+                      <span className="text-sm font-semibold text-[#0A1410]">
                         Total Bayar
                       </span>
                       <span
                         data-testid="checkout-grand-total"
-                        className="font-mono tabular-nums text-lg font-bold text-[#111827] whitespace-nowrap"
+                        className="font-mono tabular-nums text-lg font-bold text-[#0A1410] whitespace-nowrap"
                       >
                         {formatRupiah(grandTotal)}
                       </span>
@@ -1045,7 +1973,7 @@ export function CheckoutClient() {
                     {formErrors.general && (
                       <div
                         role="alert"
-                        className="mt-3 bg-[#F9FAF8] border border-[#B91C1C]/35 rounded-xl p-3 flex items-start gap-2 text-xs text-[#B91C1C]"
+                        className="mt-3 bg-[#F5F7F6] border border-[#B91C1C]/35 rounded-xl p-3 flex items-start gap-2 text-xs text-[#B91C1C]"
                       >
                         <AlertCircle
                           className="w-4 h-4 shrink-0 mt-0.5"
@@ -1060,7 +1988,7 @@ export function CheckoutClient() {
                       <MotionButton
                         type="submit"
                         disabled={!canPay}
-                        className="w-full h-12 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                        className="w-full h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                       >
                         {isSubmitting ? (
                           <>
@@ -1103,13 +2031,13 @@ export function CheckoutClient() {
           </main>
 
           {/* Mobile Sticky Bottom Pay Bar */}
-          <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-sm border-t border-[#E5E7EB] px-4 py-3">
+          <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/85 backdrop-blur-md border-t border-black/5 px-4 py-3 pb-safe">
             <div className="max-w-lg mx-auto">
               <MotionButton
                 type="submit"
                 disableHoverScale
                 disabled={!canPay}
-                className="w-full h-12 rounded-xl bg-[#006041] text-white text-sm font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isSubmitting ? (
                   <>

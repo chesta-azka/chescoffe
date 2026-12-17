@@ -23,7 +23,7 @@ export function CategoryBar({
   return (
     <nav
       aria-label="Kategori menu"
-      className="sticky top-14 z-20 bg-[#F9FAF8]/95 border-b border-[#E5E7EB]"
+      className="sticky top-14 z-20 bg-white/80 backdrop-blur-md backdrop-saturate-150 border-b border-black/5"
     >
       <div className="flex items-center gap-1.5 px-4 py-2.5 overflow-x-auto no-scrollbar">
         {CATEGORIES.map((category) => {
@@ -37,14 +37,14 @@ export function CategoryBar({
               className={`relative h-9 px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
                 isActive
                   ? 'text-white'
-                  : 'bg-white text-[#4B5563] border border-[#E5E7EB] hover:text-[#006041] hover:border-[#006041]/40'
+                  : 'bg-white text-[#4B5563] border border-[#E5E7EB] hover:text-[#003D29] hover:border-[#003D29]/40'
               }`}
             >
               {isActive && (
                 <motion.span
                   layoutId="activeCategoryPill"
                   transition={POPOVER_TRANSITION}
-                  className="absolute inset-0 rounded-xl bg-[#006041]"
+                  className="absolute inset-0 rounded-xl bg-[#003D29]"
                 />
               )}
               <span className="relative z-10">{category}</span>

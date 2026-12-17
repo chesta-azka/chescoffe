@@ -9,12 +9,9 @@ import {
   limit,
   orderBy,
   query,
-  serverTimestamp,
-  writeBatch,
 } from 'firebase/firestore';
 import { Clock, Coffee, MapPin, Percent, Upload } from 'lucide-react';
 import { db } from '@/lib/firebase/client';
-import { handleFirestoreError, OperationType } from '@/lib/firebase/errors';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import { DEFAULT_ADDONS } from '@/lib/cart-utils';
 import { useAuth } from '@/context/AuthContext';
@@ -25,7 +22,6 @@ import { CategoryBar, type CategoryFilter } from '@/components/CategoryBar';
 import { ProductCard } from '@/components/ProductCard';
 import { ProductSkeletonList } from '@/components/ProductSkeleton';
 import { ProductCustomizeSheet } from '@/components/ProductCustomizeSheet';
-import { FloatingCartBar } from '@/components/FloatingCartBar';
 import { isClientAdminEmail } from '@/lib/auth/admin-config';
 import type { Product, ProductCategory, StoreSettings } from '@/types';
 
@@ -69,8 +65,8 @@ function normalizeProductDoc(id: string, raw: Record<string, unknown>): Product 
 }
 
 export function StorefrontClient() {
-  const { user, isMember, authError, clearAuthError } = useAuth();
-  const { addItem, itemCount } = useCart();
+  const { user, isMember, authError, clearAuthError, getIdToken } = useAuth();
+  const { addItem } = useCart();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
@@ -158,54 +154,41 @@ export function StorefrontClient() {
   }, [fetchStorefrontSnapshot]);
 
   const handleSeedFirestoreCatalog = async () => {
-    if (!db || !user || !isClientAdminEmail(user.email) || isSeedingCatalog)
-      return;
+    if (!user || !isClientAdminEmail(user.email) || isSeedingCatalog) return;
     setIsSeedingCatalog(true);
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'store_settings', 'main'), {
-        store_name: DEFAULT_STORE_SETTINGS.store_name,
-        tagline: DEFAULT_STORE_SETTINGS.tagline,
-        is_open: DEFAULT_STORE_SETTINGS.is_open,
-        open_hour: DEFAULT_STORE_SETTINGS.open_hour,
-        close_hour: DEFAULT_STORE_SETTINGS.close_hour,
-        address: DEFAULT_STORE_SETTINGS.address,
-        member_discount_rate: DEFAULT_STORE_SETTINGS.member_discount_rate,
-        min_order_delivery: DEFAULT_STORE_SETTINGS.min_order_delivery,
-        delivery_base_fee: DEFAULT_STORE_SETTINGS.delivery_base_fee,
-        delivery_per_km_fee: DEFAULT_STORE_SETTINGS.delivery_per_km_fee,
-        max_delivery_km: DEFAULT_STORE_SETTINGS.max_delivery_km,
-        store_lat: DEFAULT_STORE_SETTINGS.store_lat,
-        store_lng: DEFAULT_STORE_SETTINGS.store_lng,
-        updated_at: serverTimestamp(),
-      });
+      const idToken = (await getIdToken()) || (await getIdToken(true));
+      if (!idToken) return;
 
-      for (const product of DEFAULT_PRODUCTS) {
-        batch.set(doc(db, 'products', product.id), {
-          name: product.name,
-          slug: product.slug,
-          description: product.description,
-          category: product.category,
-          base_price: product.base_price,
-          image_url: product.image_url,
-          is_available: product.is_available,
-          is_featured: Boolean(product.is_featured),
-          sort_order: product.sort_order,
-          allowed_temperatures: product.allowed_temperatures,
-          allowed_sugar_levels: product.allowed_sugar_levels,
-          addons: product.addons,
-          created_at: serverTimestamp(),
-          updated_at: serverTimestamp(),
-        });
+      const headers = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      };
+
+      const [settingsRes, productsRes] = await Promise.all([
+        fetch('/api/admin/settings', {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ seedDefaults: true }),
+        }),
+        fetch('/api/admin/products', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ seedDefaults: true }),
+        }),
+      ]);
+
+      if (!settingsRes.ok || !productsRes.ok) {
+        console.error('Seed catalog via admin API failed');
+        return;
       }
 
-      await batch.commit();
       const refreshed = await fetchStorefrontSnapshot();
       setStoreSettings(refreshed.nextSettings);
       setProducts(refreshed.nextProducts);
       setIsUsingFallbackCatalog(refreshed.usedFallback);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'products');
+      console.error('Seed catalog error:', error);
     } finally {
       setIsSeedingCatalog(false);
     }
@@ -236,7 +219,7 @@ export function StorefrontClient() {
   );
 
   return (
-    <div className="max-w-[480px] mx-auto min-h-screen bg-[#FAF9F6] border-x border-[#E5E5E0] flex flex-col">
+    <div className="max-w-[480px] mx-auto min-h-screen bg-[#F5F7F6] border-x border-black/5 flex flex-col">
       <StoreHeader
         storeSettings={storeSettings}
         isLoadingSettings={isLoading}
@@ -261,7 +244,7 @@ export function StorefrontClient() {
       )}
 
       <section className="px-4 pt-5 pb-4 border-b border-[#E5E5E0]">
-        <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#18181B] leading-tight">
+        <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0A1410] leading-tight">
           Seduhan Specialty Harian
         </h1>
         <p className="mt-1 text-[13px] leading-relaxed text-[#71717A]">
@@ -270,8 +253,8 @@ export function StorefrontClient() {
 
         <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-y-1.5 sm:gap-x-3 text-xs text-[#71717A]">
           <span className="inline-flex items-center gap-1.5 shrink-0">
-            <Clock className="w-3.5 h-3.5 text-[#18181B]" strokeWidth={1.5} />
-            <span className="font-mono tabular-nums text-[#18181B]">
+            <Clock className="w-3.5 h-3.5 text-[#0A1410]" strokeWidth={1.5} />
+            <span className="font-mono tabular-nums text-[#0A1410]">
               {storeSettings.open_hour}–{storeSettings.close_hour}
             </span>
           </span>
@@ -280,7 +263,7 @@ export function StorefrontClient() {
           </span>
           <span className="inline-flex items-center gap-1.5 min-w-0">
             <MapPin
-              className="w-3.5 h-3.5 text-[#18181B] shrink-0"
+              className="w-3.5 h-3.5 text-[#0A1410] shrink-0"
               strokeWidth={1.5}
             />
             <span className="truncate">{storeSettings.address}</span>
@@ -305,7 +288,7 @@ export function StorefrontClient() {
               type="button"
               onClick={handleSeedFirestoreCatalog}
               disabled={isSeedingCatalog}
-              className="h-8 px-3 rounded-lg bg-white border border-[#E5E5E0] text-xs font-medium text-[#18181B] hover:border-[#18181B]/40 inline-flex items-center gap-1.5 shrink-0"
+              className="h-8 px-3 rounded-lg bg-white border border-[#E5E5E0] text-xs font-medium text-[#0A1410] hover:border-[#0A1410]/40 inline-flex items-center gap-1.5 shrink-0"
             >
               <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
               {isSeedingCatalog ? 'Menyimpan...' : 'Simpan ke Firestore'}
@@ -320,22 +303,20 @@ export function StorefrontClient() {
         counts={categoryCounts}
       />
 
-      <main
-        className={`flex-1 px-4 pt-4 ${itemCount > 0 ? 'pb-28' : 'pb-10'}`}
-      >
+      <main className="flex-1 px-4 pt-4 pb-24 md:pb-10">
         {!storeSettings.is_open && !isLoading && (
-          <div className="mb-4 bg-white border border-[#E5E5E0] rounded-2xl p-3.5 text-xs text-[#B91C1C]">
+          <div className="mb-4 bg-white border border-black/5 rounded-2xl p-3.5 text-xs text-[#B91C1C]">
             Toko sedang tutup saat ini. Anda tetap dapat melihat katalog menu
             kami.
           </div>
         )}
 
         <div className="flex items-baseline justify-between mb-3">
-          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#18181B]">
+          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
             {activeCategory === 'Semua' ? 'Semua Menu' : activeCategory}
           </h2>
           {!isLoading && (
-            <span className="font-mono tabular-nums text-xs text-[#71717A]">
+            <span className="font-mono tabular-nums text-xs text-[#4B5563]">
               {filteredProducts.length} menu
             </span>
           )}
@@ -344,21 +325,21 @@ export function StorefrontClient() {
         {isLoading ? (
           <ProductSkeletonList count={4} />
         ) : filteredProducts.length === 0 ? (
-          <div className="bg-white border border-[#E5E5E0] rounded-2xl p-8 text-center">
-            <div className="w-11 h-11 rounded-2xl bg-[#FAF9F6] border border-[#E5E5E0] flex items-center justify-center mx-auto text-[#71717A]">
+          <div className="bg-white border border-black/5 rounded-2xl p-8 text-center">
+            <div className="w-11 h-11 rounded-2xl bg-[#F5F7F6] border border-black/5 flex items-center justify-center mx-auto text-[#4B5563]">
               <Coffee className="w-5 h-5" strokeWidth={1.5} />
             </div>
-            <p className="mt-3 text-sm font-semibold tracking-[-0.02em] text-[#18181B]">
+            <p className="mt-3 text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
               Belum ada menu di kategori ini
             </p>
-            <p className="mt-1 text-xs text-[#71717A]">
+            <p className="mt-1 text-xs text-[#4B5563]">
               Pilihan seduhan lain masih tersedia untuk dipesan hari ini.
             </p>
             {activeCategory !== 'Semua' && (
               <button
                 type="button"
                 onClick={() => setActiveCategory('Semua')}
-                className="mt-4 h-10 px-4 rounded-xl bg-[#18181B] text-white text-xs font-medium hover:bg-[#27272A] transition-colors"
+                className="mt-4 h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-medium hover:bg-[#002B1D] transition-colors"
               >
                 Lihat Semua Menu
               </button>
@@ -379,8 +360,8 @@ export function StorefrontClient() {
         )}
       </main>
 
-      <footer className="px-4 py-6 border-t border-[#E5E5E0] text-center">
-        <p className="text-[11px] text-[#71717A]">
+      <footer className="px-4 py-6 pb-24 md:pb-6 border-t border-black/5 text-center">
+        <p className="text-[11px] text-[#4B5563]">
           © {new Date().getFullYear()} {storeSettings.store_name}. Roasted fresh
           locally.
         </p>
@@ -391,8 +372,6 @@ export function StorefrontClient() {
         onClose={() => setSelectedProduct(null)}
         onAddToCart={addItem}
       />
-
-      <FloatingCartBar />
     </div>
   );
 }

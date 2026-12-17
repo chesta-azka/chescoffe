@@ -16,8 +16,15 @@ export type VerifyAdminResult =
   | { ok: false; response: NextResponse };
 
 export function getServerAdminEmails(): string[] {
-  return parseAdminEmailList(process.env.ADMIN_EMAIL);
+  const combined = [
+    process.env.ADMIN_EMAIL?.trim() || '',
+    process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim() || '',
+  ]
+    .filter(Boolean)
+    .join(',');
+  return parseAdminEmailList(combined || undefined);
 }
+
 
 /**
  * Verifies an incoming Next.js Node.js API Route request against Firebase Admin SDK.

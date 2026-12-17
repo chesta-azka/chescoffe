@@ -10,20 +10,25 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
-import type { Product } from '@/types';
+import type { AdminProduct } from '@/types';
 import { formatRupiah } from '@/lib/cart-utils';
+import { DEFAULT_PRODUCT_STOCK } from '@/lib/order-hardening';
+import {
+  getLowestAvailableVariantPrice,
+  VARIANT_META,
+} from '@/lib/product-variants';
 import {
   AdminProductModal,
   type ProductFormValues,
 } from '@/components/admin/AdminProductModal';
 
 interface AdminMenuTabProps {
-  products: Product[];
+  products: AdminProduct[];
   isLoading: boolean;
   togglingProductId: string | null;
   togglingFeaturedId: string | null;
-  onToggleAvailability: (product: Product) => Promise<void>;
-  onToggleFeatured: (product: Product) => Promise<void>;
+  onToggleAvailability: (product: AdminProduct) => Promise<void>;
+  onToggleFeatured: (product: AdminProduct) => Promise<void>;
   onSaveProduct: (values: ProductFormValues) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
   onSeedDefaults: () => Promise<void>;
@@ -40,9 +45,9 @@ export function AdminMenuTab({
   onDeleteProduct,
   onSeedDefaults,
 }: AdminMenuTabProps) {
-  const [modalProduct, setModalProduct] = useState<Product | null | undefined>(
-    undefined
-  );
+  const [modalProduct, setModalProduct] = useState<
+    AdminProduct | null | undefined
+  >(undefined);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isSeeding, setIsSeeding] = useState(false);
@@ -76,15 +81,15 @@ export function AdminMenuTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#111827]">
+          <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
             Katalog Menu ({products.length})
           </h2>
           <p className="text-xs text-[#4B5563] mt-0.5">
-            Toggle cepat stok harian, pilih menu unggulan landing page (
-            <span className="font-mono tabular-nums text-[#111827]">
+            Toggle cepat stok harian, 3 varian ukuran + HPP rahasia, menu unggulan (
+            <span className="font-mono tabular-nums text-[#0A1410]">
               {featuredCount}
             </span>{' '}
-            aktif), &amp; upload foto via Cloudinary.
+            aktif), &amp; 2–4 foto.
           </p>
         </div>
 
@@ -94,7 +99,7 @@ export function AdminMenuTab({
               type="button"
               onClick={handleSeed}
               disabled={isSeeding}
-              className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {isSeeding ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
@@ -107,7 +112,7 @@ export function AdminMenuTab({
           <button
             type="button"
             onClick={() => setModalProduct(null)}
-            className="h-10 px-4 rounded-xl bg-[#006041] text-white text-xs font-medium hover:bg-[#004B32] transition-colors inline-flex items-center gap-1.5"
+            className="h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-medium hover:bg-[#002B1D] transition-colors inline-flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" strokeWidth={1.5} />
             <span>Tambah Menu</span>
@@ -126,7 +131,7 @@ export function AdminMenuTab({
         </div>
       ) : products.length === 0 ? (
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center">
-          <p className="text-sm font-semibold text-[#111827]">
+          <p className="text-sm font-semibold text-[#0A1410]">
             Koleksi produk Firestore masih kosong
           </p>
           <p className="mt-1 text-xs text-[#4B5563]">
@@ -140,14 +145,21 @@ export function AdminMenuTab({
             const isToggling = togglingProductId === product.id;
             const isTogglingFeatured = togglingFeaturedId === product.id;
             const isConfirmingDelete = confirmDeleteId === product.id;
+            const stockCount =
+              typeof product.stock === 'number' && Number.isFinite(product.stock)
+                ? Math.max(0, Math.round(product.stock))
+                : DEFAULT_PRODUCT_STOCK;
+            const isEffectiveAvailable = product.is_available && stockCount > 0;
+            const lowestPrice = getLowestAvailableVariantPrice(product);
+            const photoCount = product.images?.length ?? 1;
 
             return (
               <div
                 key={product.id}
-                className="bg-white border border-[#E5E7EB] rounded-2xl p-4 flex flex-col justify-between gap-3.5"
+                className="bg-white border border-black/5 rounded-2xl p-4 flex flex-col justify-between gap-3.5 shadow-[0_4px_20px_rgba(0,61,41,0.05)]"
               >
                 <div className="flex items-start gap-3">
-                  <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-[#F9FAF8] border border-[#E5E7EB] shrink-0">
+                  <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-[#F5F7F6] border border-[#E5E7EB] shrink-0">
                     <Image
                       src={product.image_url}
                       alt={product.name}
@@ -155,17 +167,20 @@ export function AdminMenuTab({
                       sizes="64px"
                       referrerPolicy="no-referrer"
                       className={`object-cover ${
-                        product.is_available ? '' : 'opacity-45 grayscale'
+                        isEffectiveAvailable ? '' : 'opacity-45 grayscale'
                       }`}
                     />
+                    <span className="absolute bottom-1 right-1 px-1 py-0.2 rounded bg-black/65 text-[9px] font-mono text-white">
+                      {photoCount}f
+                    </span>
                   </div>
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-semibold tracking-[-0.02em] text-[#111827] truncate">
+                      <h3 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410] truncate">
                         {product.name}
                       </h3>
-                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-[#F9FAF8] border border-[#E5E7EB] text-[#4B5563] shrink-0">
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-[#F5F7F6] border border-[#E5E7EB] text-[#4B5563] shrink-0">
                         {product.category}
                       </span>
                     </div>
@@ -175,16 +190,47 @@ export function AdminMenuTab({
                     </p>
 
                     <div className="mt-2 flex items-center justify-between gap-2">
-                      <p className="font-mono tabular-nums text-xs font-semibold text-[#111827]">
-                        {formatRupiah(product.base_price)}
+                      <p className="font-mono tabular-nums text-xs font-semibold text-[#0A1410]">
+                        {formatRupiah(lowestPrice)}
                       </p>
-                      {product.is_featured && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-[#F9FAF8] border border-[#B45309]/35 text-[#B45309]">
-                          <Star className="w-3 h-3" strokeWidth={1.5} />
-                          Unggulan
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`font-mono tabular-nums text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                            stockCount === 0
+                              ? 'bg-[#FEF2F2] border-[#B91C1C]/30 text-[#B91C1C]'
+                              : stockCount <= 5
+                                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                : 'bg-[#F5F7F6] border-[#E5E7EB] text-[#4B5563]'
+                          }`}
+                        >
+                          Stok: {stockCount}
                         </span>
-                      )}
+                        {product.is_featured && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-[#F5F7F6] border border-[#B45309]/35 text-[#B45309]">
+                            <Star className="w-3 h-3" strokeWidth={1.5} />
+                            Unggulan
+                          </span>
+                        )}
+                      </div>
                     </div>
+
+                    {Array.isArray(product.variants) &&
+                      product.variants.length > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                          {product.variants.map((v) => (
+                            <span
+                              key={v.id}
+                              className={`font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded border ${
+                                v.isAvailable && v.stock > 0
+                                  ? 'bg-[#F5F7F6] border-[#E5E7EB] text-[#0A1410]'
+                                  : 'bg-zinc-50 border-[#E5E7EB] text-[#9CA3AF] line-through'
+                              }`}
+                            >
+                              {VARIANT_META[v.id]?.shortLabel ?? v.id}: {v.stock}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                   </div>
                 </div>
 
@@ -200,7 +246,7 @@ export function AdminMenuTab({
                         disabled={isToggling}
                         onClick={() => onToggleAvailability(product)}
                         className={`relative w-10 h-6 rounded-full transition-colors disabled:opacity-50 ${
-                          product.is_available ? 'bg-[#15803D]' : 'bg-[#D4D4CE]'
+                          product.is_available ? 'bg-[#003D29]' : 'bg-[#D4D4CE]'
                         }`}
                       >
                         <span
@@ -213,14 +259,14 @@ export function AdminMenuTab({
                       </button>
                       <span
                         className={`text-xs font-medium ${
-                          product.is_available
-                            ? 'text-[#15803D]'
+                          isEffectiveAvailable
+                            ? 'text-[#003D29]'
                             : 'text-[#B91C1C]'
                         }`}
                       >
                         {isToggling
                           ? 'Menyimpan...'
-                          : product.is_available
+                          : isEffectiveAvailable
                             ? 'Tersedia'
                             : 'Habis'}
                       </span>
@@ -235,8 +281,8 @@ export function AdminMenuTab({
                       onClick={() => onToggleFeatured(product)}
                       className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 ${
                         product.is_featured
-                          ? 'bg-[#F9FAF8] border-[#B45309]/40 text-[#B45309]'
-                          : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#111827] hover:border-[#006041]/30'
+                          ? 'bg-[#F5F7F6] border-[#B45309]/40 text-[#B45309]'
+                          : 'bg-white border-[#E5E7EB] text-[#4B5563] hover:text-[#0A1410] hover:border-[#003D29]/30'
                       }`}
                     >
                       {isTogglingFeatured ? (
@@ -260,7 +306,7 @@ export function AdminMenuTab({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="h-8 px-2.5 rounded-lg bg-[#F9FAF8] border border-[#E5E7EB] text-[11px] font-medium text-[#4B5563]"
+                          className="h-8 px-2.5 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-[11px] font-medium text-[#4B5563]"
                         >
                           Batal
                         </button>
@@ -284,7 +330,7 @@ export function AdminMenuTab({
                         <button
                           type="button"
                           onClick={() => setModalProduct(product)}
-                          className="h-8 px-3 rounded-lg bg-[#F9FAF8] border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors inline-flex items-center gap-1.5"
+                          className="h-8 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5"
                         >
                           <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
                           <span>Edit</span>
@@ -293,7 +339,7 @@ export function AdminMenuTab({
                           type="button"
                           onClick={() => setConfirmDeleteId(product.id)}
                           aria-label={`Hapus ${product.name}`}
-                          className="w-8 h-8 rounded-lg bg-[#F9FAF8] border border-[#E5E7EB] text-[#4B5563] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 transition-colors flex items-center justify-center"
+                          className="w-8 h-8 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-[#4B5563] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 transition-colors flex items-center justify-center"
                         >
                           <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>

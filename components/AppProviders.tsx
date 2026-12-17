@@ -6,6 +6,8 @@ import { AuthProvider } from '@/context/AuthContext';
 import { CartProvider } from '@/context/CartContext';
 import { UIProvider } from '@/context/UIContext';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { MobileBottomBar } from '@/components/MobileBottomBar';
+import { OfflineIndicator } from '@/components/PWAInstallButton';
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
@@ -13,7 +15,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       <ErrorBoundary>
         <AuthProvider>
           <CartProvider>
-            <UIProvider>{children}</UIProvider>
+            <UIProvider>
+              <OfflineIndicator />
+              {children}
+              <MobileBottomBar />
+            </UIProvider>
           </CartProvider>
         </AuthProvider>
       </ErrorBoundary>

@@ -1,31 +1,47 @@
 'use client';
 
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { updateProfile, type User } from 'firebase/auth';
 import { db } from '@/lib/firebase/client';
 import {
   buildInitialUserProfileData,
+  isFirebaseUserEmailVerified,
   normalizeLoyaltyProfile,
 } from '@/lib/loyalty';
+import { sanitizeTextInput } from '@/lib/security';
+import { isSafeProfilePhotoUrl } from '@/lib/avatar';
 import type { UserLoyaltyProfile } from '@/types';
 
 /**
  * Ensures `users/{uid}` exists in Firestore on first login or registration.
- * Grants 2 complimentary starter stamps and 0 freeDrinksAvailable.
+ * Initializes `stamps: 0` and `welcomeBonusClaimed: false`; the 2-stamp bonus
+ * is awarded strictly server-side via `/api/loyalty/claim-welcome`.
  */
 export async function ensureUserLoyaltyProfile(
   firebaseUser: User,
   overrideDisplayName?: string
 ): Promise<UserLoyaltyProfile> {
+  const verified = isFirebaseUserEmailVerified(firebaseUser);
   const initialData = buildInitialUserProfileData({
     email: firebaseUser.email,
     displayName: overrideDisplayName || firebaseUser.displayName,
+    emailVerified: verified,
   });
 
   if (!db) {
     return {
       uid: firebaseUser.uid,
       ...initialData,
+      phone: '',
+      address: '',
+      landmark: '',
+      photoURL: firebaseUser.photoURL || null,
       createdAt: new Date().toISOString(),
     };
   }
@@ -35,27 +51,36 @@ export async function ensureUserLoyaltyProfile(
   try {
     const existingSnap = await getDoc(userRef);
     if (existingSnap.exists()) {
-      return normalizeLoyaltyProfile(
-        firebaseUser.uid,
-        existingSnap.data() as Record<string, unknown>,
-        {
-          email: firebaseUser.email,
-          displayName: overrideDisplayName || firebaseUser.displayName,
-        }
-      );
+      const existingData = existingSnap.data() as Record<string, unknown>;
+
+      return normalizeLoyaltyProfile(firebaseUser.uid, existingData, {
+        email: firebaseUser.email,
+        displayName: overrideDisplayName || firebaseUser.displayName,
+        emailVerified: verified,
+        photoURL: firebaseUser.photoURL,
+      });
     }
 
     await setDoc(userRef, {
       email: initialData.email,
       displayName: initialData.displayName,
-      stamps: initialData.stamps,
-      freeDrinksAvailable: initialData.freeDrinksAvailable,
+      stamps: 0,
+      freeDrinksAvailable: 0,
+      welcomeBonusClaimed: false,
+      emailVerified: verified,
+      ...(firebaseUser.photoURL && isSafeProfilePhotoUrl(firebaseUser.photoURL)
+        ? { photoURL: firebaseUser.photoURL }
+        : {}),
       createdAt: serverTimestamp(),
     });
 
     return {
       uid: firebaseUser.uid,
       ...initialData,
+      phone: '',
+      address: '',
+      landmark: '',
+      photoURL: firebaseUser.photoURL || null,
       createdAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -66,7 +91,74 @@ export async function ensureUserLoyaltyProfile(
     return {
       uid: firebaseUser.uid,
       ...initialData,
+      phone: '',
+      address: '',
+      landmark: '',
+      photoURL: firebaseUser.photoURL || null,
       createdAt: null,
     };
   }
+}
+
+export interface ProfileUpdateInput {
+  displayName: string;
+  phone: string;
+  address: string;
+  landmark: string;
+  photoURL?: string | null;
+}
+
+export async function updateUserProfileInFirestore(
+  firebaseUser: User,
+  input: ProfileUpdateInput
+): Promise<UserLoyaltyProfile> {
+  const cleanName = sanitizeTextInput(input.displayName, 100);
+  const cleanPhone = input.phone.trim().slice(0, 24);
+  const cleanAddress = sanitizeTextInput(input.address, 240);
+  const cleanLandmark = sanitizeTextInput(input.landmark, 180);
+  const safePhoto = isSafeProfilePhotoUrl(input.photoURL)
+    ? input.photoURL.trim()
+    : null;
+
+  // Firebase Auth photoURL field supports short HTTPS URLs (<2KB), whereas data URLs are stored in Firestore.
+  try {
+    const authUpdate: { displayName?: string; photoURL?: string } = {};
+    if (cleanName) authUpdate.displayName = cleanName;
+    if (safePhoto && safePhoto.startsWith('https://') && safePhoto.length <= 1800) {
+      authUpdate.photoURL = safePhoto;
+    }
+    if (Object.keys(authUpdate).length > 0) {
+      await updateProfile(firebaseUser, authUpdate).catch(() => {});
+    }
+  } catch {
+    // Ignore Auth metadata update failure
+  }
+
+  const verified = isFirebaseUserEmailVerified(firebaseUser);
+  const existingProfile = await ensureUserLoyaltyProfile(firebaseUser, cleanName);
+
+  if (db) {
+    const userRef = doc(db, 'users', firebaseUser.uid);
+    const updatePayload: Record<string, unknown> = {
+      displayName: cleanName || existingProfile.displayName,
+      phone: cleanPhone,
+      address: cleanAddress,
+      landmark: cleanLandmark,
+      emailVerified: verified,
+    };
+    if (input.photoURL !== undefined) {
+      updatePayload.photoURL = safePhoto;
+    }
+    await updateDoc(userRef, updatePayload);
+  }
+
+  return {
+    ...existingProfile,
+    displayName: cleanName || existingProfile.displayName,
+    phone: cleanPhone,
+    address: cleanAddress,
+    landmark: cleanLandmark,
+    photoURL: input.photoURL !== undefined ? safePhoto : existingProfile.photoURL,
+    emailVerified: verified,
+  };
 }

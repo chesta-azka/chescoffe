@@ -56,6 +56,9 @@ export async function GET(
         order_code: String(data.order_code ?? orderCode),
         customer_name: String(data.masked_customer_name ?? 'Pelanggan'),
         status: (data.status as OrderStatus) ?? 'MENUNGGU',
+        fulfillment_type:
+          data.fulfillment_type === 'pickup' ? 'pickup' : 'delivery',
+        separate_ice: Boolean(data.separate_ice),
         payment_method:
           typeof data.payment_method === 'string'
             ? data.payment_method
@@ -66,6 +69,10 @@ export async function GET(
           typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
         distance_km:
           typeof data.distance_km === 'number' ? data.distance_km : null,
+        travel_duration_seconds:
+          typeof data.travel_duration_seconds === 'number'
+            ? data.travel_duration_seconds
+            : null,
         subtotal: Number(data.subtotal ?? 0),
         member_discount_amount: Number(data.member_discount_amount ?? 0),
         free_drink_discount_amount: Number(
@@ -122,6 +129,9 @@ export async function GET(
       order_code: String(raw.order_code ?? orderCode),
       customer_name: String(raw.customer_name ?? 'Pelanggan'),
       status: (raw.status as OrderStatus) ?? 'MENUNGGU',
+      fulfillment_type:
+        raw.fulfillment_type === 'pickup' ? 'pickup' : 'delivery',
+      separate_ice: Boolean(raw.separate_ice),
       payment_method:
         typeof raw.payment_method === 'string' ? raw.payment_method : undefined,
       delivery_lat:
@@ -129,6 +139,10 @@ export async function GET(
       delivery_lng:
         typeof raw.delivery_lng === 'number' ? raw.delivery_lng : null,
       distance_km: typeof raw.distance_km === 'number' ? raw.distance_km : null,
+      travel_duration_seconds:
+        typeof raw.travel_duration_seconds === 'number'
+          ? raw.travel_duration_seconds
+          : null,
       subtotal: Number(raw.subtotal ?? 0),
       member_discount_amount: Number(raw.member_discount_amount ?? 0),
       free_drink_discount_amount: Number(raw.free_drink_discount_amount ?? 0),

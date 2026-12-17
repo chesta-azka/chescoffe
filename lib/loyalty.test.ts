@@ -9,20 +9,25 @@ import {
   LOYALTY_TARGET_STAMPS,
 } from './loyalty';
 
-test('buildInitialUserProfileData grants 2 starter free stamps and 0 free drinks', () => {
+test('buildInitialUserProfileData starts with 0 stamps and welcomeBonusClaimed=false until server WA claim', () => {
   const profile = buildInitialUserProfileData({
     email: '  Budi.Santoso@Example.COM ',
     displayName: '',
   });
   assert.equal(profile.email, 'budi.santoso@example.com');
   assert.equal(profile.displayName, 'Budi Santoso');
-  assert.equal(profile.stamps, LOYALTY_STARTER_STAMPS);
-  assert.equal(profile.stamps, 2);
+  assert.equal(profile.stamps, 0);
+  assert.equal(profile.welcomeBonusClaimed, false);
   assert.equal(profile.freeDrinksAvailable, 0);
 });
 
-test('computeLoyaltyProgress generates 10 slots with slots 1-2 FREE and slot 10 reward', () => {
-  const starter = computeLoyaltyProgress(2, 0);
+test('computeLoyaltyProgress generates 10 slots with slots 1-2 FREE after bonus claim and slot 10 reward', () => {
+  const unclaimed = computeLoyaltyProgress(0, 0, true, false);
+  assert.equal(unclaimed.currentStamps, 0);
+  assert.match(unclaimed.progressText, /Verifikasi nomor WhatsApp/i);
+  assert.equal(unclaimed.slots[0].isFreeBonus, false);
+
+  const starter = computeLoyaltyProgress(LOYALTY_STARTER_STAMPS, 0, true, true);
   assert.equal(starter.currentStamps, 2);
   assert.equal(starter.targetStamps, LOYALTY_TARGET_STAMPS);
   assert.equal(starter.remainingStamps, 8);
@@ -45,6 +50,17 @@ test('computeLoyaltyProgress generates 10 slots with slots 1-2 FREE and slot 10 
   assert.equal(rewardReady.remainingStamps, 0);
   assert.equal(rewardReady.slots[9].isFilled, true);
   assert.match(rewardReady.progressText, /1 Kopi Gratis siap dinikmati/);
+
+  const unverifiedProfile = buildInitialUserProfileData({
+    email: 'baru@example.com',
+    displayName: 'Baru',
+    emailVerified: false,
+  });
+  assert.equal(unverifiedProfile.stamps, 0);
+  const unverifiedProgress = computeLoyaltyProgress(2, 1, false);
+  assert.equal(unverifiedProgress.currentStamps, 0);
+  assert.equal(unverifiedProgress.freeDrinksAvailable, 0);
+  assert.match(unverifiedProgress.progressText, /Verifikasi email Anda/i);
 });
 
 test('mapAuthErrorToGenericMessage prevents user enumeration on login failures', () => {

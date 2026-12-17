@@ -5,6 +5,12 @@ import {
 } from '@/lib/shipping';
 import { toWhatsAppNumber } from '@/lib/admin-utils';
 import { LOYALTY_TARGET_STAMPS } from '@/lib/loyalty';
+import {
+  convertImageFileToWebp,
+  isCloudinaryConfigured,
+  optimizeCloudinaryUrl,
+  uploadWebpToCloudinary,
+} from '@/lib/imageToWebp';
 
 export const DELIVERY_GEOFENCE_RADIUS_METERS = 100;
 
@@ -137,88 +143,56 @@ export function computeNextLoyaltyAfterCompletedOrder(
 }
 
 /**
- * Client-side HTML5 Canvas image compressor for courier delivery proof photos.
- * Resizes to maxWidth (default 800px) and encodes as JPEG quality 0.6 (~50-80 KB).
+ * Client-side HTML5 Canvas WebP-only compressor for courier delivery proof photos.
+ * Resizes to max 480px width and encodes as image/webp (<80KB target, raw <=5MB).
  */
 export async function compressDeliveryProofImage(
-  file: File,
-  maxWidth = 800,
-  quality = 0.6
-): Promise<{ dataUrl: string; approxKb: number; width: number; height: number }> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal membaca file gambar bukti pengantaran.'));
-      el.src = objectUrl;
-    });
-
-    const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-    const targetWidth = Math.max(1, Math.round(img.width * scale));
-    const targetHeight = Math.max(1, Math.round(img.height * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetWidth;
-    canvas.height = targetHeight;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Browser tidak mendukung kompresi Canvas 2D.');
-    }
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, targetWidth, targetHeight);
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-    const dataUrl = canvas.toDataURL('image/jpeg', quality);
-    const base64Body = dataUrl.split(',')[1] ?? '';
-    const approxBytes = Math.round((base64Body.length * 3) / 4);
-    const approxKb = Math.max(1, Math.round(approxBytes / 1024));
-
-    return {
-      dataUrl,
-      approxKb,
-      width: targetWidth,
-      height: targetHeight,
-    };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+  file: File
+): Promise<{
+  file: File;
+  dataUrl: string;
+  approxKb: number;
+  width: number;
+  height: number;
+}> {
+  const converted = await convertImageFileToWebp(file, 'proof');
+  return {
+    file: converted.file,
+    dataUrl: converted.dataUrl,
+    approxKb: converted.approxKb,
+    width: converted.width,
+    height: converted.height,
+  };
 }
 
 /**
- * Optionally uploads compressed delivery proof image to Cloudinary if client env vars are configured.
- * Otherwise returns the lightweight compressed JPEG data URL (~60-80 KB) for Firestore storage.
+ * Validates strictly image/webp <= 500KB and uploads delivery proof to Cloudinary if configured.
+ * Otherwise returns the lightweight WebP data URL (<80KB) for Firestore storage.
  */
 export async function resolveDeliveryProofPhotoUrl(
-  compressedDataUrl: string
+  compressedDataUrl: string,
+  webpFile?: File | null
 ): Promise<string> {
-  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
-  const uploadPreset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim();
-  if (!cloudName || !uploadPreset) {
+  if (!isCloudinaryConfigured()) {
     return compressedDataUrl;
   }
 
   try {
-    const formData = new FormData();
-    formData.append('file', compressedDataUrl);
-    formData.append('upload_preset', uploadPreset);
-    formData.append('folder', 'chescoffe/delivery-proofs');
-
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
-      {
-        method: 'POST',
-        body: formData,
+    let fileToUpload = webpFile ?? null;
+    if (!fileToUpload) {
+      const blob = await (await fetch(compressedDataUrl)).blob();
+      if (blob.type.toLowerCase() !== 'image/webp') {
+        return compressedDataUrl;
       }
-    );
-    if (!res.ok) return compressedDataUrl;
-    const json = (await res.json()) as { secure_url?: string };
-    if (typeof json.secure_url === 'string' && json.secure_url.startsWith('https://')) {
-      return json.secure_url;
+      fileToUpload = new File([blob], 'delivery-proof.webp', {
+        type: 'image/webp',
+      });
     }
-    return compressedDataUrl;
+    const uploaded = await uploadWebpToCloudinary(
+      fileToUpload,
+      'chescoffe/delivery-proofs'
+    );
+    return optimizeCloudinaryUrl(uploaded.url);
   } catch {
     return compressedDataUrl;
   }

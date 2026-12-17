@@ -61,7 +61,12 @@ test('evaluateCodEligibility enforces Login-Only and <= Rp 100.000 Anti-Fiktif p
   assert.equal(boundary.eligible, true);
   assert.equal(boundary.reason, 'ok');
 
-  const ok = evaluateCodEligibility(true, 38000);
+  const unverified = evaluateCodEligibility(true, 38000, false);
+  assert.equal(unverified.eligible, false);
+  assert.equal(unverified.reason, 'verification_required');
+  assert.match(unverified.message, /Verifikasi email Anda/i);
+
+  const ok = evaluateCodEligibility(true, 38000, true);
   assert.equal(ok.eligible, true);
 });
 

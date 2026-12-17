@@ -28,7 +28,7 @@ const DynamicLocationPickerMap = dynamic(
         aria-label="Memuat peta lokasi"
         className="w-full h-[260px] lg:h-[340px] rounded-xl border border-[#E5E5E0] bg-[#F4F3EF] flex flex-col items-center justify-center gap-2 text-xs text-[#71717A]"
       >
-        <Loader2 className="w-4 h-4 animate-spin text-[#18181B]" strokeWidth={1.5} />
+        <Loader2 className="w-4 h-4 animate-spin text-[#0A1410]" strokeWidth={1.5} />
         <span>Memuat peta pengantaran...</span>
       </div>
     ),
@@ -161,7 +161,7 @@ export function LocationPicker({ value, onChange }: LocationPickerProps) {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs text-[#71717A]">
-          <MapPin className="w-3.5 h-3.5 text-[#18181B]" strokeWidth={1.5} />
+          <MapPin className="w-3.5 h-3.5 text-[#0A1410]" strokeWidth={1.5} />
           <span>Titik Pengantaran</span>
         </div>
 
@@ -169,7 +169,7 @@ export function LocationPicker({ value, onChange }: LocationPickerProps) {
           type="button"
           onClick={handleUseCurrentLocation}
           disabled={isLocating}
-          className="h-9 px-3 rounded-lg bg-white border border-[#E5E5E0] text-xs font-medium text-[#18181B] hover:border-[#18181B]/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+          className="h-9 px-3 rounded-lg bg-white border border-[#E5E5E0] text-xs font-medium text-[#0A1410] hover:border-[#0A1410]/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
         >
           {isLocating ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
@@ -201,7 +201,7 @@ export function LocationPicker({ value, onChange }: LocationPickerProps) {
       <div className="bg-white border border-[#E5E5E0] rounded-xl p-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs text-[#71717A]">
-            <Navigation className="w-3.5 h-3.5 text-[#18181B]" strokeWidth={1.5} />
+            <Navigation className="w-3.5 h-3.5 text-[#0A1410]" strokeWidth={1.5} />
             <span>Jarak Rute dari Outlet</span>
           </div>
 
@@ -214,7 +214,7 @@ export function LocationPicker({ value, onChange }: LocationPickerProps) {
             <div className="mt-1 flex items-baseline gap-2 flex-wrap">
               <span
                 data-testid="delivery-distance"
-                className="font-mono tabular-nums text-sm font-semibold text-[#18181B]"
+                className="font-mono tabular-nums text-sm font-semibold text-[#0A1410]"
               >
                 {formatDistanceKm(shipping.distanceKm)}
               </span>
@@ -243,7 +243,7 @@ export function LocationPicker({ value, onChange }: LocationPickerProps) {
           ) : shipping?.inRange ? (
             <span
               data-testid="delivery-fee"
-              className="font-mono tabular-nums text-sm font-semibold text-[#18181B] whitespace-nowrap"
+              className="font-mono tabular-nums text-sm font-semibold text-[#0A1410] whitespace-nowrap"
             >
               {formatRupiah(shipping.shippingFee)}
             </span>

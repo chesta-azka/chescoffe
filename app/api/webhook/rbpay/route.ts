@@ -6,10 +6,20 @@ import {
   isPaidWebhookStatus,
   verifyRbpayWebhookSignature,
 } from '@/lib/rbpay';
+import {
+  aggregateProductQuantities,
+  evaluateWebhookLatePayment,
+  getEffectiveStock,
+} from '@/lib/order-hardening';
+import { DEFAULT_PRODUCTS } from '@/lib/seed-data';
+import type { Product } from '@/types';
 
 export const runtime = 'nodejs';
 
-const ORDER_CODE_PATTERN = /^CHES-[A-Z0-9]{4,10}$/;
+const ORDER_CODE_PATTERN = /^(CHES|CHS)-[A-Z0-9]{4,10}$/;
+const DEFAULT_PRODUCTS_MAP = new Map<string, Product>(
+  DEFAULT_PRODUCTS.map((p) => [p.id, p])
+);
 
 function extractStringField(
   obj: Record<string, unknown>,
@@ -156,17 +166,94 @@ export async function POST(req: NextRequest) {
       const currentData = snapshot.data() as Record<string, unknown> | undefined;
       const currentStatus =
         typeof currentData?.status === 'string' ? currentData.status : '';
+      const stockLockedUntilMs =
+        typeof currentData?.stockLockedUntil === 'number'
+          ? currentData.stockLockedUntil
+          : null;
+
+      // Read order items' current product docs before deciding late-payment status
+      const rawItems = Array.isArray(currentData?.items_summary)
+        ? (currentData.items_summary as Array<{
+            product_id?: string;
+            variant_id?: string;
+            quantity?: number;
+          }>)
+        : [];
+      const qtyByProduct = aggregateProductQuantities(
+        rawItems
+          .filter(
+            (i): i is { product_id: string; quantity: number } =>
+              typeof i?.product_id === 'string'
+          )
+          .map((i) => ({
+            product_id: i.product_id,
+            quantity: Number(i.quantity ?? 1),
+          }))
+      );
+
+      const qtyByVariantKey = new Map<string, { productId: string; variantId: string | null; qty: number }>();
+      for (const item of rawItems) {
+        if (!item || typeof item.product_id !== 'string') continue;
+        const vid = typeof item.variant_id === 'string' ? item.variant_id : null;
+        const key = `${item.product_id}::${vid ?? '*'}`;
+        const existingEntry = qtyByVariantKey.get(key);
+        const qty = Math.max(1, Math.floor(Number(item.quantity ?? 1)));
+        qtyByVariantKey.set(key, {
+          productId: item.product_id,
+          variantId: vid,
+          qty: (existingEntry?.qty ?? 0) + qty,
+        });
+      }
+
+      const productIds = Array.from(qtyByProduct.keys());
+      const productSnaps = await Promise.all(
+        productIds.map((pid) => tx.get(db.collection('products').doc(pid)))
+      );
+      const productById = new Map<string, Record<string, unknown>>();
+      productIds.forEach((pid, idx) => {
+        const snap = productSnaps[idx];
+        const fallback = DEFAULT_PRODUCTS_MAP.get(pid);
+        const prodData = snap && snap.exists ? snap.data() : fallback;
+        if (prodData) {
+          productById.set(pid, prodData as Record<string, unknown>);
+        }
+      });
+
+      let allItemsInStock = true;
+      for (const reqEntry of qtyByVariantKey.values()) {
+        const prodData = productById.get(reqEntry.productId);
+        if (!prodData || prodData.is_available === false) {
+          allItemsInStock = false;
+          break;
+        }
+        const rawVariants = Array.isArray(prodData.variants)
+          ? (prodData.variants as Array<{ id?: string; stock?: number; isAvailable?: boolean }>)
+          : null;
+        if (reqEntry.variantId && rawVariants && rawVariants.length > 0) {
+          const matchedVariant = rawVariants.find((v) => v.id === reqEntry.variantId);
+          if (
+            !matchedVariant ||
+            matchedVariant.isAvailable === false ||
+            Number(matchedVariant.stock ?? 0) < reqEntry.qty
+          ) {
+            allItemsInStock = false;
+            break;
+          }
+        } else if (getEffectiveStock(prodData) < reqEntry.qty) {
+          allItemsInStock = false;
+          break;
+        }
+      }
+
+      const evaluation = evaluateWebhookLatePayment({
+        currentStatus,
+        stockLockedUntilMs,
+        nowMs: Date.now(),
+        allItemsInStock,
+      });
 
       // Atomic idempotent check: never regress or double-process already paid/completed orders
-      if (
-        currentStatus === 'DITERIMA' ||
-        currentStatus === 'PESANAN_MASUK' ||
-        currentStatus === 'DIBUAT' ||
-        currentStatus === 'DITERIMA_KURIR' ||
-        currentStatus === 'KURIR_JALAN' ||
-        currentStatus === 'SELESAI' ||
-        currentStatus === 'DIBATALKAN'
-      ) {
+      if (!evaluation.shouldUpdate) {
         return {
           kind: 'already_processed' as const,
           status: currentStatus,
@@ -174,9 +261,10 @@ export async function POST(req: NextRequest) {
       }
 
       tx.update(orderRef, {
-        status: 'DITERIMA',
+        status: evaluation.nextStatus,
         paid_at: FieldValue.serverTimestamp(),
         updated_at: FieldValue.serverTimestamp(),
+        ...(evaluation.needsAdminReview ? { late_payment: true } : {}),
         ...(gatewayReference ? { payment_reference: gatewayReference } : {}),
       });
 
@@ -184,13 +272,13 @@ export async function POST(req: NextRequest) {
         publicTrackingRef,
         {
           order_code: orderCode,
-          status: 'DITERIMA',
+          status: evaluation.nextStatus,
           updated_at: FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
 
-      return { kind: 'updated' as const, status: 'DITERIMA' as const };
+      return { kind: 'updated' as const, status: evaluation.nextStatus };
     });
 
     if (txResult.kind === 'not_found') {

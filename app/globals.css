@@ -1,18 +1,23 @@
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* Chescoffe Forest Green Solid Design System (Fore Coffee-inspired) */
-  --color-brand-primary: #006041;
-  --color-brand-primary-dark: #004B32;
+  /* Chescoffe Darker Forest Green Design System */
+  --color-brand-primary: #003D29;
+  --color-brand-primary-dark: #002B1D;
   --color-brand-mint: #E6F2EE;
-  --color-brand-canvas: #F9FAF8;
+  --color-brand-canvas: #F5F7F6;
   --color-brand-surface: #FFFFFF;
   --color-brand-border: #E5E7EB;
-  --color-brand-ink: #111827;
+  --color-brand-ink: #0A1410;
   --color-brand-muted: #4B5563;
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
 .no-scrollbar {
@@ -30,13 +35,13 @@
 
 .chescoffe-map .leaflet-bar {
   border: 1px solid #e5e7eb !important;
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05) !important;
+  box-shadow: 0 1px 2px rgba(10, 20, 16, 0.05) !important;
   border-radius: 0.75rem !important;
   overflow: hidden;
 }
 
 .chescoffe-map .leaflet-bar a {
-  color: #006041 !important;
+  color: #003D29 !important;
   border-bottom-color: #e5e7eb !important;
 }
 

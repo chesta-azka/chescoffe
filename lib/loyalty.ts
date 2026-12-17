@@ -34,36 +34,68 @@ export function deriveFallbackDisplayName(email?: string | null): string {
     .slice(0, 60);
 }
 
+export function isFirebaseUserEmailVerified(
+  user:
+    | {
+        emailVerified?: boolean;
+        providerData?: ReadonlyArray<{ providerId?: string | null }>;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!user) return false;
+  if (user.emailVerified === true) return true;
+  if (
+    Array.isArray(user.providerData) &&
+    user.providerData.some((p) => p?.providerId === 'google.com')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Creates the exact initial Firestore payload for a brand-new `users/{uid}` document
- * with 2 complimentary starter stamps and 0 free drinks redeemed yet.
+ * Creates the exact initial Firestore payload for a brand-new `users/{uid}` document.
+ * Always initializes stamps at 0; the 2-stamp welcome bonus is claimed server-side
+ * after WhatsApp verification via `/api/loyalty/claim-welcome` (1 phone = 1 bonus).
  */
 export function buildInitialUserProfileData(input: {
   email?: string | null;
   displayName?: string | null;
+  emailVerified?: boolean;
 }): {
   email: string;
   displayName: string;
   stamps: number;
   freeDrinksAvailable: number;
+  welcomeBonusClaimed: boolean;
+  emailVerified: boolean;
 } {
   const cleanEmail = (input.email || '').trim().toLowerCase();
   const cleanName =
     (input.displayName || '').trim().slice(0, 80) ||
     deriveFallbackDisplayName(cleanEmail);
+  const verified = input.emailVerified !== false;
 
   return {
     email: cleanEmail,
     displayName: cleanName,
-    stamps: LOYALTY_STARTER_STAMPS,
+    stamps: 0,
     freeDrinksAvailable: 0,
+    welcomeBonusClaimed: false,
+    emailVerified: verified,
   };
 }
 
 export function normalizeLoyaltyProfile(
   uid: string,
   raw: Record<string, unknown> | null | undefined,
-  fallback?: { email?: string | null; displayName?: string | null }
+  fallback?: {
+    email?: string | null;
+    displayName?: string | null;
+    emailVerified?: boolean;
+    photoURL?: string | null;
+  }
 ): UserLoyaltyProfile {
   const base = buildInitialUserProfileData({
     email:
@@ -74,12 +106,13 @@ export function normalizeLoyaltyProfile(
       typeof raw?.displayName === 'string' && raw.displayName.trim()
         ? raw.displayName
         : fallback?.displayName,
+    emailVerified: fallback?.emailVerified,
   });
 
   const rawStamps =
     typeof raw?.stamps === 'number' && Number.isFinite(raw.stamps)
       ? Math.max(0, Math.floor(raw.stamps))
-      : LOYALTY_STARTER_STAMPS;
+      : base.stamps;
 
   const rawFreeDrinks =
     typeof raw?.freeDrinksAvailable === 'number' &&
@@ -93,6 +126,19 @@ export function normalizeLoyaltyProfile(
     displayName: base.displayName,
     stamps: rawStamps,
     freeDrinksAvailable: rawFreeDrinks,
+    welcomeBonusClaimed:
+      raw?.welcomeBonusClaimed === true || rawStamps >= LOYALTY_STARTER_STAMPS,
+    phone: typeof raw?.phone === 'string' ? raw.phone.slice(0, 24) : '',
+    address: typeof raw?.address === 'string' ? raw.address.slice(0, 240) : '',
+    landmark: typeof raw?.landmark === 'string' ? raw.landmark.slice(0, 180) : '',
+    photoURL:
+      typeof raw?.photoURL === 'string' && raw.photoURL.trim()
+        ? raw.photoURL.trim()
+        : fallback?.photoURL || null,
+    emailVerified:
+      typeof raw?.emailVerified === 'boolean'
+        ? raw.emailVerified
+        : base.emailVerified,
     createdAt:
       typeof raw?.createdAt === 'string' ? raw.createdAt : null,
   };
@@ -100,24 +146,39 @@ export function normalizeLoyaltyProfile(
 
 export function computeLoyaltyProgress(
   stamps: number,
-  freeDrinksAvailable = 0
+  freeDrinksAvailable = 0,
+  isEmailVerified = true,
+  welcomeBonusClaimed?: boolean
 ): LoyaltyProgressSummary {
-  const safeStamps = Number.isFinite(stamps) ? Math.max(0, Math.floor(stamps)) : 0;
-  const safeFreeDrinks = Number.isFinite(freeDrinksAvailable)
-    ? Math.max(0, Math.floor(freeDrinksAvailable))
-    : 0;
+  const safeStamps =
+    isEmailVerified && Number.isFinite(stamps)
+      ? Math.max(0, Math.floor(stamps))
+      : 0;
+  const safeFreeDrinks =
+    isEmailVerified && Number.isFinite(freeDrinksAvailable)
+      ? Math.max(0, Math.floor(freeDrinksAvailable))
+      : 0;
 
   const currentStamps = Math.min(safeStamps, LOYALTY_TARGET_STAMPS);
   const remainingStamps = Math.max(0, LOYALTY_TARGET_STAMPS - currentStamps);
   const progressPercent = Math.round(
     (currentStamps / LOYALTY_TARGET_STAMPS) * 100
   );
+  const hasBonusUnlocked =
+    isEmailVerified &&
+    (welcomeBonusClaimed === true || currentStamps >= LOYALTY_STARTER_STAMPS);
 
   let progressText: string;
-  if (safeFreeDrinks > 0) {
+  if (!isEmailVerified) {
+    progressText =
+      'Verifikasi email Anda untuk klaim 2 Stempel Awal Gratis & diskon member 10%.';
+  } else if (safeFreeDrinks > 0) {
     progressText = `${currentStamps}/${LOYALTY_TARGET_STAMPS} Stempel — Anda punya ${safeFreeDrinks} Kopi Gratis siap dinikmati!`;
   } else if (remainingStamps === 0) {
     progressText = `${LOYALTY_TARGET_STAMPS}/${LOYALTY_TARGET_STAMPS} Stempel — Selamat! 1 Kopi Gratis siap diklaim!`;
+  } else if (currentStamps === 0 && !hasBonusUnlocked) {
+    progressText =
+      'Verifikasi nomor WhatsApp Anda untuk klaim 2 Stempel Awal Gratis!';
   } else {
     progressText = `${currentStamps}/${LOYALTY_TARGET_STAMPS} Stempel — ${remainingStamps} pesanan lagi untuk 1 Kopi Gratis!`;
   }
@@ -129,7 +190,7 @@ export function computeLoyaltyProgress(
       return {
         slotNumber,
         isFilled: slotNumber <= currentStamps,
-        isFreeBonus: slotNumber <= LOYALTY_STARTER_STAMPS,
+        isFreeBonus: hasBonusUnlocked && slotNumber <= LOYALTY_STARTER_STAMPS,
         isRewardSlot: slotNumber === LOYALTY_TARGET_STAMPS,
       };
     }
@@ -145,6 +206,7 @@ export function computeLoyaltyProgress(
     slots,
   };
 }
+
 
 /**
  * Anti-OSINT auth error mapper:

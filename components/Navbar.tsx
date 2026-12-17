@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -12,15 +11,21 @@ import {
   LogOut,
   Menu,
   PackageSearch,
+  ReceiptText,
   ShieldCheck,
   ShoppingBag,
   User,
+  UserCog,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
-import { LOYALTY_STARTER_STAMPS, LOYALTY_TARGET_STAMPS } from '@/lib/loyalty';
+import { LOYALTY_TARGET_STAMPS } from '@/lib/loyalty';
+import {
+  isActiveOrderStatus,
+  loadOrderHistoryFromStorage,
+} from '@/lib/order-history';
 import {
   BACKDROP_TRANSITION,
   CART_BADGE_POP_TRANSITION,
@@ -28,6 +33,7 @@ import {
   CONTEXTUAL_POPOVER_VARIANTS,
 } from '@/lib/motion';
 import { MotionButton, MotionLink } from '@/components/ui/MotionButton';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 interface NavbarProps {
   isOpen: boolean;
@@ -37,12 +43,35 @@ interface NavbarProps {
 
 export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
   const pathname = usePathname();
-  const { user, userProfile, authReady, isAdmin, signOut } = useAuth();
+  const { user, userProfile, authReady, isEmailVerified, isAdmin, signOut } =
+    useAuth();
   const { itemCount, isHydrated } = useCart();
   const { openCart, openTrackModal } = useUI();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [activeOrderCount, setActiveOrderCount] = useState(0);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncActiveCount = () => {
+      const entries = loadOrderHistoryFromStorage();
+      setActiveOrderCount(
+        entries.filter((item) => isActiveOrderStatus(item.status)).length
+      );
+    };
+
+    const timer = window.setTimeout(syncActiveCount, 0);
+    window.addEventListener('storage', syncActiveCount);
+    window.addEventListener('chescoffe:order-history-updated', syncActiveCount);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('storage', syncActiveCount);
+      window.removeEventListener(
+        'chescoffe:order-history-updated',
+        syncActiveCount
+      );
+    };
+  }, [pathname]);
 
   useEffect(() => {
     if (!mobileMenuOpen && !profileMenuOpen) return;
@@ -75,23 +104,24 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
     user?.email?.split('@')[0] ??
     'Member';
 
-  const currentStamps = userProfile?.stamps ?? LOYALTY_STARTER_STAMPS;
+  const currentStamps = isEmailVerified ? (userProfile?.stamps ?? 0) : 0;
+  const avatarSrc = userProfile?.photoURL || user?.photoURL || null;
 
   const navLinkClass = (active: boolean) =>
-    `text-sm font-medium whitespace-nowrap transition-colors ${
+    `text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
       active
-        ? 'text-[#006041] font-semibold'
-        : 'text-[#4B5563] hover:text-[#006041]'
+        ? 'text-[#003D29] font-semibold'
+        : 'text-[#4B5563] hover:text-[#003D29]'
     }`;
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-[#E5E7EB]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-md backdrop-saturate-150 border-b border-black/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             <Link
               href="/"
-              className="text-base sm:text-[17px] font-bold tracking-[0.14em] text-[#006041] uppercase whitespace-nowrap"
+              className="text-base sm:text-[17px] font-bold tracking-[0.14em] text-[#003D29] uppercase whitespace-nowrap"
             >
               CHESCOFFE
             </Link>
@@ -107,7 +137,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
             >
               <span
                 className={`font-semibold ${
-                  isOpen ? 'text-[#006041]' : 'text-[#B91C1C]'
+                  isOpen ? 'text-[#003D29]' : 'text-[#B91C1C]'
                 }`}
               >
                 {isOpen ? 'Buka' : 'Tutup'}
@@ -120,7 +150,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
 
           <nav
             aria-label="Navigasi utama"
-            className="hidden md:flex items-center gap-7"
+            className="hidden md:flex items-center gap-6"
           >
             <Link href="/" className={navLinkClass(pathname === '/')}>
               Beranda
@@ -128,10 +158,16 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
             <Link href="/menu" className={navLinkClass(pathname === '/menu')}>
               Menu
             </Link>
+            <Link
+              href="/orders"
+              className={navLinkClass(pathname === '/orders')}
+            >
+              Pesanan Saya
+            </Link>
             <button
               type="button"
               onClick={openTrackModal}
-              className="text-sm font-medium text-[#4B5563] hover:text-[#006041] whitespace-nowrap transition-colors cursor-pointer"
+              className="text-sm font-medium text-[#4B5563] hover:text-[#003D29] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               Lacak Pesanan
             </button>
@@ -145,15 +181,39 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
             )}
           </nav>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="compact" />
+            <Link
+              href="/orders"
+              aria-label={`Pesanan Saya${activeOrderCount > 0 ? ` (${activeOrderCount} aktif)` : ''}`}
+              className={`relative h-10 px-3 rounded-xl border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                pathname === '/orders'
+                  ? 'bg-[#E6F2EE] border-[#003D29]/30 text-[#003D29]'
+                  : 'bg-white border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/50'
+              }`}
+            >
+              <ReceiptText
+                className="w-4 h-4 text-[#003D29]"
+                strokeWidth={1.5}
+              />
+              <span className="hidden lg:inline text-xs font-semibold">
+                Pesanan
+              </span>
+              {activeOrderCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-[#003D29] text-white font-mono tabular-nums text-[10px] font-semibold inline-flex items-center justify-center">
+                  {activeOrderCount}
+                </span>
+              )}
+            </Link>
+
             <MotionButton
               type="button"
               onClick={openCart}
               aria-label={`Buka keranjang${isHydrated && itemCount > 0 ? ` (${itemCount} item)` : ''}`}
-              className="relative h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] hover:border-[#006041]/50 transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="relative h-10 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/50 transition-colors inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
             >
               <ShoppingBag
-                className="w-4 h-4 text-[#006041]"
+                className="w-4 h-4 text-[#003D29]"
                 strokeWidth={1.5}
               />
               <span className="hidden sm:inline text-xs font-semibold">
@@ -165,7 +225,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                   initial={{ scale: 1.25 }}
                   animate={{ scale: 1 }}
                   transition={CART_BADGE_POP_TRANSITION}
-                  className="min-w-[20px] h-5 px-1.5 rounded-md bg-[#006041] text-white font-mono tabular-nums text-[11px] font-semibold inline-flex items-center justify-center"
+                  className="min-w-[20px] h-5 px-1.5 rounded-md bg-[#003D29] text-white font-mono tabular-nums text-[11px] font-semibold inline-flex items-center justify-center"
                 >
                   {itemCount}
                 </motion.span>
@@ -185,17 +245,15 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                     onClick={() => setProfileMenuOpen((prev) => !prev)}
                     aria-expanded={profileMenuOpen}
                     aria-haspopup="menu"
-                    className="h-10 px-3 rounded-xl bg-[#E6F2EE] text-[#006041] flex items-center gap-2 hover:bg-[#D5EAE2] transition-colors cursor-pointer"
+                    className="h-10 px-3 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center gap-2 hover:bg-[#D5EAE2] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     title="Menu Akun & Stempel Loyalitas"
                   >
-                    {user.photoURL ? (
-                      <Image
-                        src={user.photoURL}
+                    {avatarSrc ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={avatarSrc}
                         alt={firstName}
-                        width={20}
-                        height={20}
-                        referrerPolicy="no-referrer"
-                        className="w-5 h-5 rounded-full object-cover"
+                        className="w-5 h-5 rounded-full object-cover bg-white"
                       />
                     ) : (
                       <User className="w-4 h-4" strokeWidth={1.5} />
@@ -203,7 +261,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                     <span className="text-xs font-semibold max-w-[84px] truncate">
                       {firstName}
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-white text-[#006041]">
+                    <span className="font-mono tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-white text-[#003D29]">
                       {Math.min(currentStamps, LOYALTY_TARGET_STAMPS)}/10
                     </span>
                     <ChevronDown
@@ -224,10 +282,10 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                         animate="visible"
                         exit="exit"
                         style={{ transformOrigin: 'top right' }}
-                        className="absolute right-0 mt-2 w-60 rounded-2xl bg-white border border-[#E5E7EB] shadow-[0_12px_32px_rgba(17,24,39,0.12)] p-2 z-50"
+                        className="absolute right-0 mt-2 w-60 rounded-2xl bg-white/95 backdrop-blur-md border border-[#E5E7EB] shadow-[0_12px_32px_rgba(0,61,41,0.14)] p-2 z-50"
                       >
                         <div className="px-3 py-2 border-b border-[#E5E7EB]">
-                          <p className="text-xs font-semibold text-[#111827] truncate">
+                          <p className="text-xs font-semibold text-[#0A1410] truncate">
                             {userProfile?.displayName ||
                               user.displayName ||
                               firstName}
@@ -238,16 +296,44 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                         </div>
                         <div className="py-1.5 space-y-0.5">
                           <Link
+                            href="/profile"
+                            role="menuitem"
+                            onClick={() => setProfileMenuOpen(false)}
+                            className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#0A1410] hover:bg-[#E6F2EE] hover:text-[#003D29] transition-colors"
+                          >
+                            <UserCog className="w-3.5 h-3.5" strokeWidth={1.5} />
+                            <span>Profil &amp; Alamat Tersimpan</span>
+                          </Link>
+                          <Link
+                            href="/orders"
+                            role="menuitem"
+                            onClick={() => setProfileMenuOpen(false)}
+                            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-[#0A1410] hover:bg-[#E6F2EE] hover:text-[#003D29] transition-colors"
+                          >
+                            <span className="flex items-center gap-2">
+                              <ReceiptText
+                                className="w-3.5 h-3.5"
+                                strokeWidth={1.5}
+                              />
+                              Pesanan Saya
+                            </span>
+                            {activeOrderCount > 0 && (
+                              <span className="font-mono tabular-nums text-[11px] text-[#003D29]">
+                                {activeOrderCount}
+                              </span>
+                            )}
+                          </Link>
+                          <Link
                             href="/#loyalty-card"
                             role="menuitem"
                             onClick={() => setProfileMenuOpen(false)}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-[#111827] hover:bg-[#E6F2EE] hover:text-[#006041] transition-colors"
+                            className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-[#0A1410] hover:bg-[#E6F2EE] hover:text-[#003D29] transition-colors"
                           >
                             <span className="flex items-center gap-2">
                               <Coffee className="w-3.5 h-3.5" strokeWidth={1.5} />
                               Kartu Stempel
                             </span>
-                            <span className="font-mono tabular-nums text-[11px] text-[#006041]">
+                            <span className="font-mono tabular-nums text-[11px] text-[#003D29]">
                               {Math.min(currentStamps, LOYALTY_TARGET_STAMPS)}/10
                             </span>
                           </Link>
@@ -256,7 +342,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                               href="/admin"
                               role="menuitem"
                               onClick={() => setProfileMenuOpen(false)}
-                              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#006041] hover:bg-[#E6F2EE] transition-colors"
+                              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
                               <span>Dashboard Admin</span>
@@ -282,7 +368,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
               ) : (
                 <MotionLink
                   href="/login"
-                  className="h-10 px-4 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
                   <span>Masuk / Daftar</span>
@@ -297,7 +383,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                 mobileMenuOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi'
               }
               aria-expanded={mobileMenuOpen}
-              className="md:hidden w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] flex items-center justify-center cursor-pointer"
+              className="md:hidden w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] text-[#0A1410] flex items-center justify-center cursor-pointer"
             >
               {mobileMenuOpen ? (
                 <X className="w-4 h-4" strokeWidth={1.5} />
@@ -318,7 +404,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
               exit={{ opacity: 0 }}
               transition={BACKDROP_TRANSITION}
               onClick={() => setMobileMenuOpen(false)}
-              className="fixed inset-0 bg-[#111827]/40"
+              className="fixed inset-0 bg-[#0A1410]/45 backdrop-blur-sm"
             />
 
             <motion.nav
@@ -327,18 +413,18 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.24, ease: CHESCOFFE_EASE }}
-              className="fixed top-0 right-0 bottom-0 w-[290px] max-w-[85vw] bg-[#F9FAF8] border-l border-[#E5E7EB] flex flex-col justify-between p-5"
+              className="fixed top-0 right-0 bottom-0 w-[290px] max-w-[85vw] bg-[#F5F7F6] border-l border-[#E5E7EB] flex flex-col justify-between p-5"
             >
               <div>
                 <div className="flex items-center justify-between pb-4 border-b border-[#E5E7EB]">
-                  <span className="text-sm font-bold tracking-[0.14em] text-[#006041] uppercase">
+                  <span className="text-sm font-bold tracking-[0.14em] text-[#003D29] uppercase">
                     CHESCOFFE
                   </span>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
                     aria-label="Tutup menu navigasi"
-                    className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#4B5563] hover:text-[#111827] flex items-center justify-center"
+                    className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#4B5563] hover:text-[#0A1410] flex items-center justify-center"
                   >
                     <X className="w-4 h-4" strokeWidth={1.5} />
                   </button>
@@ -350,8 +436,8 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                     onClick={() => setMobileMenuOpen(false)}
                     className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                       pathname === '/'
-                        ? 'bg-[#006041] text-white'
-                        : 'text-[#111827] hover:bg-white'
+                        ? 'bg-[#003D29] text-white'
+                        : 'text-[#0A1410] hover:bg-white'
                     }`}
                   >
                     Beranda
@@ -361,22 +447,71 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                     onClick={() => setMobileMenuOpen(false)}
                     className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                       pathname === '/menu'
-                        ? 'bg-[#006041] text-white'
-                        : 'text-[#111827] hover:bg-white'
+                        ? 'bg-[#003D29] text-white'
+                        : 'text-[#0A1410] hover:bg-white'
                     }`}
                   >
                     Menu Lengkap
                   </Link>
+                  <Link
+                    href="/orders"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-between transition-colors ${
+                      pathname === '/orders'
+                        ? 'bg-[#003D29] text-white'
+                        : 'text-[#0A1410] hover:bg-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ReceiptText
+                        className={`w-4 h-4 ${
+                          pathname === '/orders' ? 'text-white' : 'text-[#003D29]'
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                      <span>Pesanan Saya</span>
+                    </span>
+                    {activeOrderCount > 0 && (
+                      <span
+                        className={`font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md ${
+                          pathname === '/orders'
+                            ? 'bg-white text-[#003D29]'
+                            : 'bg-[#E6F2EE] text-[#003D29]'
+                        }`}
+                      >
+                        {activeOrderCount}
+                      </span>
+                    )}
+                  </Link>
+                  {user && (
+                    <Link
+                      href="/profile"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2.5 transition-colors ${
+                        pathname === '/profile'
+                          ? 'bg-[#003D29] text-white'
+                          : 'text-[#0A1410] hover:bg-white'
+                      }`}
+                    >
+                      <UserCog
+                        className={`w-4 h-4 ${
+                          pathname === '/profile' ? 'text-white' : 'text-[#003D29]'
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                      <span>Profil &amp; Alamat</span>
+                    </Link>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       openTrackModal();
                     }}
-                    className="px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#111827] hover:bg-white text-left flex items-center gap-2.5 transition-colors"
+                    className="px-3.5 py-2.5 rounded-xl text-sm font-semibold text-[#0A1410] hover:bg-white text-left flex items-center gap-2.5 transition-colors"
                   >
                     <PackageSearch
-                      className="w-4 h-4 text-[#006041]"
+                      className="w-4 h-4 text-[#003D29]"
                       strokeWidth={1.5}
                     />
                     <span>Lacak Pesanan</span>
@@ -387,57 +522,67 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                       onClick={() => setMobileMenuOpen(false)}
                       className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2.5 transition-colors ${
                         pathname?.startsWith('/admin')
-                          ? 'bg-[#006041] text-white'
-                          : 'text-[#006041] bg-[#E6F2EE]'
+                          ? 'bg-[#003D29] text-white'
+                          : 'text-[#003D29] bg-[#E6F2EE]'
                       }`}
                     >
                       <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />
                       <span>Dashboard Admin</span>
                     </Link>
                   )}
+                  <PWAInstallButton
+                    variant="full"
+                    onAfterClick={() => setMobileMenuOpen(false)}
+                  />
                 </div>
               </div>
 
               <div className="pt-4 border-t border-[#E5E7EB]">
                 {user ? (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-[#E5E7EB]">
-                      {user.photoURL ? (
-                        <Image
-                          src={user.photoURL}
+                    <Link
+                      href="/profile"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-[#E5E7EB]"
+                    >
+                      {avatarSrc ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={avatarSrc}
                           alt={firstName}
-                          width={34}
-                          height={34}
-                          referrerPolicy="no-referrer"
-                          className="w-8 h-8 rounded-full object-cover"
+                          className="w-8 h-8 rounded-full object-cover bg-[#E6F2EE]"
                         />
                       ) : (
-                        <div className="w-8 h-8 rounded-full bg-[#E6F2EE] text-[#006041] flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-full bg-[#E6F2EE] text-[#003D29] flex items-center justify-center">
                           <User className="w-4 h-4" strokeWidth={1.5} />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold text-[#111827] truncate">
+                        <p className="text-xs font-semibold text-[#0A1410] truncate">
                           {userProfile?.displayName ??
                             user.displayName ??
                             firstName}
                         </p>
-                        <p className="text-[11px] text-[#006041] font-semibold flex items-center gap-1">
+                        <p className="text-[11px] text-[#003D29] font-semibold flex items-center gap-1">
                           <Coffee className="w-3 h-3" strokeWidth={1.5} />
                           <span className="font-mono tabular-nums">
                             {Math.min(currentStamps, LOYALTY_TARGET_STAMPS)}/10
                           </span>
-                          <span>Stempel · Diskon 10%</span>
+                          <span>
+                            {isEmailVerified
+                              ? 'Stempel · Diskon 10%'
+                              : '· Belum Verifikasi'}
+                          </span>
                         </p>
                       </div>
-                    </div>
+                    </Link>
                     <button
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
                         signOut();
                       }}
-                      className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#111827] hover:border-[#006041]/40 flex items-center justify-center gap-2"
+                      className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 flex items-center justify-center gap-2"
                     >
                       <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
                       Keluar Akun
@@ -451,7 +596,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                     <Link
                       href="/login"
                       onClick={() => setMobileMenuOpen(false)}
-                      className="w-full h-11 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] flex items-center justify-center gap-2"
+                      className="w-full h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] flex items-center justify-center gap-2"
                     >
                       <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
                       <span>Masuk / Daftar</span>

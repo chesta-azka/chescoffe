@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
-import { verifyAdminRequest } from '@/lib/auth/verifyAdmin';
+import { verifyAdminRequest } from '@/lib/verifyAdmin';
 import { computeNextLoyaltyAfterCompletedOrder } from '@/lib/courier-utils';
 import type { OrderStatus } from '@/types';
 
@@ -13,10 +13,14 @@ const ALLOWED_ADMIN_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'MENUNGGU',
   'DITERIMA',
   'DIBUAT',
+  'SIAP_DIAMBIL',
   'DITERIMA_KURIR',
   'KURIR_JALAN',
   'SELESAI',
   'DIBATALKAN',
+  'EXPIRED',
+  'PERLU_CEK_ADMIN',
+  'STOK_HABIS_REFUND',
   'MENUNGGU_PEMBAYARAN',
   'PESANAN_MASUK',
   'LAGI_DIPACK',
@@ -88,50 +92,49 @@ export async function PATCH(
     : null;
 
   try {
-    const ref = adminDb.collection('orders').doc(orderCode);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      return NextResponse.json(
-        { error: 'Pesanan tidak ditemukan.' },
-        { status: 404 }
-      );
-    }
+    const db = adminDb;
+    const orderRef = db.collection('orders').doc(orderCode);
+    const publicRef = db.collection('public_tracking').doc(orderCode);
 
-    const existing = snap.data() as Record<string, unknown>;
-    const orderUpdate: Record<string, unknown> = {
-      status: nextStatus,
-      updated_at: FieldValue.serverTimestamp(),
-    };
-    const publicUpdate: Record<string, unknown> = {
-      order_code: orderCode,
-      status: nextStatus,
-      updated_at: FieldValue.serverTimestamp(),
-    };
+    const txOutcome = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) {
+        return { kind: 'not_found' as const };
+      }
 
-    if (safeProofPhoto) {
-      orderUpdate.deliveryProofPhoto = safeProofPhoto;
-      publicUpdate.deliveryProofPhoto = safeProofPhoto;
-    }
+      const existing = snap.data() as Record<string, unknown>;
+      const orderUpdate: Record<string, unknown> = {
+        status: nextStatus,
+        updated_at: FieldValue.serverTimestamp(),
+      };
+      const publicUpdate: Record<string, unknown> = {
+        order_code: orderCode,
+        status: nextStatus,
+        updated_at: FieldValue.serverTimestamp(),
+      };
 
-    let stampAwarded = false;
-    if (nextStatus === 'SELESAI') {
-      orderUpdate.completedAt = FieldValue.serverTimestamp();
-      publicUpdate.completedAt = FieldValue.serverTimestamp();
+      if (safeProofPhoto) {
+        orderUpdate.deliveryProofPhoto = safeProofPhoto;
+        publicUpdate.deliveryProofPhoto = safeProofPhoto;
+      }
 
-      const buyerUid =
-        typeof existing.user_id === 'string' && existing.user_id.trim()
-          ? existing.user_id.trim()
-          : typeof existing.customer_uid === 'string' &&
-              existing.customer_uid !== 'guest'
-            ? existing.customer_uid.trim()
-            : null;
+      let stampAwarded = false;
+      if (nextStatus === 'SELESAI') {
+        orderUpdate.completedAt = FieldValue.serverTimestamp();
+        publicUpdate.completedAt = FieldValue.serverTimestamp();
 
-      if (buyerUid && !existing.loyalty_stamp_awarded) {
-        try {
-          const userRef = adminDb.collection('users').doc(buyerUid);
-          await adminDb.runTransaction(async (tx) => {
-            const userSnap = await tx.get(userRef);
-            if (!userSnap.exists) return;
+        const buyerUid =
+          typeof existing.user_id === 'string' && existing.user_id.trim()
+            ? existing.user_id.trim()
+            : typeof existing.customer_uid === 'string' &&
+                existing.customer_uid !== 'guest'
+              ? existing.customer_uid.trim()
+              : null;
+
+        if (buyerUid && existing.loyalty_stamp_awarded !== true) {
+          const userRef = db.collection('users').doc(buyerUid);
+          const userSnap = await tx.get(userRef);
+          if (userSnap.exists) {
             const userData = userSnap.data() as {
               stamps?: number;
               freeDrinksAvailable?: number;
@@ -143,30 +146,32 @@ export async function PATCH(
             tx.update(userRef, {
               stamps: nextLoyalty.nextStamps,
               freeDrinksAvailable: nextLoyalty.nextFreeDrinksAvailable,
+              updatedAt: FieldValue.serverTimestamp(),
             });
-          });
-          orderUpdate.loyalty_stamp_awarded = true;
-          stampAwarded = true;
-        } catch (loyaltyErr) {
-          console.warn(
-            'Loyalty stamp auto-increment skipped:',
-            loyaltyErr instanceof Error ? loyaltyErr.message : String(loyaltyErr)
-          );
+            orderUpdate.loyalty_stamp_awarded = true;
+            stampAwarded = true;
+          }
         }
       }
-    }
 
-    await ref.update(orderUpdate);
-    await adminDb
-      .collection('public_tracking')
-      .doc(orderCode)
-      .set(publicUpdate, { merge: true });
+      tx.update(orderRef, orderUpdate);
+      tx.set(publicRef, publicUpdate, { merge: true });
+
+      return { kind: 'updated' as const, stampAwarded };
+    });
+
+    if (txOutcome.kind === 'not_found') {
+      return NextResponse.json(
+        { error: 'Pesanan tidak ditemukan.' },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       ok: true,
       order_code: orderCode,
       status: nextStatus,
-      stamp_awarded: stampAwarded,
+      stamp_awarded: txOutcome.stampAwarded,
       updated_by: auth.admin.email,
     });
   } catch (error) {

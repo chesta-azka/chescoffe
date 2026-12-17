@@ -41,7 +41,7 @@ test('filterCatalogProducts filters by category and case-insensitive search quer
   assert.equal(matchaSearch.length, 1);
   assert.equal(matchaSearch[0].id, 'ceremonial-uji-matcha');
 
-  const literanSearch = filterCatalogProducts(DEFAULT_PRODUCTS, 'Semua', '1000ml');
+  const literanSearch = filterCatalogProducts(DEFAULT_PRODUCTS, 'Semua', 'botol segel');
   assert.equal(literanSearch.length, 1);
   assert.equal(literanSearch[0].id, 'chescoffe-aren-1l');
 });

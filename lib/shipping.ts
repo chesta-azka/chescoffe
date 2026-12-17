@@ -15,7 +15,10 @@ export interface Coordinates {
 export interface RouteDistanceResult {
   distanceKm: number;
   durationMinutes: number | null;
-  source: 'osrm' | 'haversine_fallback';
+  durationSeconds?: number | null;
+  source: 'mapbox' | 'osrm' | 'haversine_fallback';
+  /** Optional [lng, lat][] driving route polyline coordinates */
+  routeCoordinates?: Array<[number, number]>;
 }
 
 export interface ShippingCalculation {
@@ -62,7 +65,7 @@ export function calculateHaversineDistanceKm(
 }
 
 /**
- * Estimates road distance using Haversine * 1.3 when OSRM is unavailable.
+ * Estimates road distance using Haversine * 1.3 when external routing APIs are unavailable.
  */
 export function estimateRoadDistanceFallbackKm(destination: Coordinates): number {
   const straightKm = calculateHaversineDistanceKm(
@@ -73,8 +76,97 @@ export function estimateRoadDistanceFallbackKm(destination: Coordinates): number
 }
 
 /**
- * Fetches actual driving route distance in km from OSRM Public Routing API,
- * falling back to Haversine * 1.3 if OSRM times out or fails.
+ * Fetches actual road distance & driving geometry from Mapbox Directions API
+ * when NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN is configured.
+ */
+export async function fetchMapboxDirectionsRoute(
+  origin: Coordinates,
+  destination: Coordinates,
+  timeoutMs = 3500
+): Promise<RouteDistanceResult | null> {
+  const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN?.trim();
+  if (!token) return null;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=simplified&geometries=geojson&access_token=${encodeURIComponent(token)}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as {
+      code?: string;
+      routes?: Array<{
+        distance?: number;
+        duration?: number;
+        geometry?: {
+          type?: string;
+          coordinates?: unknown;
+        };
+      }>;
+    };
+
+    const route = data.routes?.[0];
+    if (
+      data.code !== 'Ok' ||
+      !route ||
+      typeof route.distance !== 'number' ||
+      !Number.isFinite(route.distance)
+    ) {
+      return null;
+    }
+
+    const distanceKm = Math.round((route.distance / 1000) * 100) / 100;
+    const durationSeconds =
+      typeof route.duration === 'number' && Number.isFinite(route.duration)
+        ? Math.max(60, Math.round(route.duration))
+        : null;
+    const durationMinutes =
+      durationSeconds !== null ? Math.max(1, Math.round(durationSeconds / 60)) : null;
+
+    const rawCoords = route.geometry?.coordinates;
+    const routeCoordinates = Array.isArray(rawCoords)
+      ? rawCoords
+          .filter(
+            (pt): pt is [number, number] =>
+              Array.isArray(pt) &&
+              pt.length >= 2 &&
+              typeof pt[0] === 'number' &&
+              typeof pt[1] === 'number' &&
+              Number.isFinite(pt[0]) &&
+              Number.isFinite(pt[1])
+          )
+          .slice(0, 400)
+      : undefined;
+
+    return {
+      distanceKm,
+      durationMinutes,
+      durationSeconds,
+      source: 'mapbox',
+      routeCoordinates,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Fetches actual driving route distance in km:
+ * 1. Mapbox Directions API (`driving`) if token is configured
+ * 2. OSRM Public Routing API fallback
+ * 3. Haversine * 1.3 deterministic road fallback on timeout/network failure
  */
 export async function fetchRouteDistanceKm(
   destination: Coordinates,
@@ -84,11 +176,24 @@ export async function fetchRouteDistanceKm(
     throw new Error('Koordinat tujuan tidak valid.');
   }
 
+  const origin: Coordinates = { lat: OUTLET_LAT, lng: OUTLET_LNG };
+
+  // 1. Primary: Mapbox Directions API
+  const mapboxResult = await fetchMapboxDirectionsRoute(
+    origin,
+    destination,
+    Math.min(timeoutMs, 3500)
+  );
+  if (mapboxResult) {
+    return mapboxResult;
+  }
+
+  // 2. Secondary: OSRM Public API
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${OUTLET_LNG},${OUTLET_LAT};${destination.lng},${destination.lat}?overview=false`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${OUTLET_LNG},${OUTLET_LAT};${destination.lng},${destination.lat}?overview=simplified&geometries=geojson`;
     const response = await fetch(url, {
       method: 'GET',
       signal: controller.signal,
@@ -104,7 +209,11 @@ export async function fetchRouteDistanceKm(
 
     const data = (await response.json()) as {
       code?: string;
-      routes?: Array<{ distance?: number; duration?: number }>;
+      routes?: Array<{
+        distance?: number;
+        duration?: number;
+        geometry?: { coordinates?: unknown };
+      }>;
     };
 
     const route = data.routes?.[0];
@@ -118,21 +227,41 @@ export async function fetchRouteDistanceKm(
     }
 
     const distanceKm = Math.round((route.distance / 1000) * 100) / 100;
-    const durationMinutes =
+    const durationSeconds =
       typeof route.duration === 'number' && Number.isFinite(route.duration)
-        ? Math.max(1, Math.round(route.duration / 60))
+        ? Math.max(60, Math.round(route.duration))
         : null;
+    const durationMinutes =
+      durationSeconds !== null ? Math.max(1, Math.round(durationSeconds / 60)) : null;
+
+    const rawCoords = route.geometry?.coordinates;
+    const routeCoordinates = Array.isArray(rawCoords)
+      ? rawCoords
+          .filter(
+            (pt): pt is [number, number] =>
+              Array.isArray(pt) &&
+              pt.length >= 2 &&
+              typeof pt[0] === 'number' &&
+              typeof pt[1] === 'number'
+          )
+          .slice(0, 400)
+      : undefined;
 
     return {
       distanceKm,
       durationMinutes,
+      durationSeconds,
       source: 'osrm',
+      routeCoordinates,
     };
   } catch {
+    // 3. Deterministic Haversine * 1.3 fallback (3 min per km)
     const fallbackKm = estimateRoadDistanceFallbackKm(destination);
+    const fallbackMinutes = Math.max(3, Math.ceil(fallbackKm * 3));
     return {
       distanceKm: fallbackKm,
-      durationMinutes: Math.max(3, Math.round((fallbackKm / 22) * 60)),
+      durationMinutes: fallbackMinutes,
+      durationSeconds: fallbackMinutes * 60,
       source: 'haversine_fallback',
     };
   } finally {
@@ -223,6 +352,24 @@ export function normalizeIndonesianPhone(input: string): string {
 export function isValidIndonesianWhatsApp(input: string): boolean {
   const digits = normalizeIndonesianPhone(input);
   return /^(08|628)\d{8,12}$/.test(digits);
+}
+
+/**
+ * Returns both 08... and 628... phone variants for duplicate / first-buyer lookup.
+ */
+export function toIndonesianPhoneVariants(rawPhone: string): string[] {
+  const digits = normalizeIndonesianPhone(rawPhone).replace(/\D/g, '');
+  if (!digits) return [];
+  const variants = new Set<string>([digits]);
+  if (digits.startsWith('08')) {
+    variants.add(`62${digits.slice(1)}`);
+  } else if (digits.startsWith('628')) {
+    variants.add(`0${digits.slice(2)}`);
+  } else if (digits.startsWith('8')) {
+    variants.add(`0${digits}`);
+    variants.add(`62${digits}`);
+  }
+  return Array.from(variants);
 }
 
 /**

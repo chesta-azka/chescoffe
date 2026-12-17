@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bike,
   Camera,
@@ -12,10 +13,17 @@ import {
   Clock,
   Coffee,
   Copy,
+  ExternalLink,
+  Loader2,
+  MapPin,
   MessageCircle,
   Package,
   ReceiptText,
+  Send,
   ShieldCheck,
+  Snowflake,
+  Star,
+  Store,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -26,26 +34,36 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
+import { useAuth } from '@/context/AuthContext';
 import { LiveTrackingMap } from '@/components/LiveTrackingMap';
 import { formatRupiah } from '@/lib/cart-utils';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
+import { DEFAULT_PICKUP_GATE } from '@/lib/deliveryRules';
 import { formatOrderTimestamp } from '@/lib/admin-utils';
 import {
   buildAdminSupportWhatsAppLink,
+  buildGoogleMapsNavigationLink,
+  buildPickupGateWhatsAppLink,
+  buildWhatsAppSaveTrackingLink,
   getTrackingStepIndex,
   isCourierOnTheWay,
   isValidOrderCodeFormat,
   maskCustomerName,
+  PICKUP_TRACKING_STEPS,
   TRACKING_STEPS,
   type SanitizedTrackingItem,
+  type TrackingStepDefinition,
 } from '@/lib/tracking';
 import {
   STAGGER_CONTAINER_VARIANTS,
   STAGGER_ITEM_VARIANTS,
 } from '@/lib/motion';
+import { computeSafeEtaRange } from '@/lib/eta';
+import { updateOrderHistoryStatus } from '@/lib/order-history';
+import { MAX_REVIEW_COMMENT_LENGTH } from '@/lib/reviews';
 import { MotionButton } from '@/components/ui/MotionButton';
 import { TrackingPageSkeleton } from '@/components/ui/SkeletonShimmer';
-import type { OrderStatus } from '@/types';
+import type { OrderStatus, PublicCustomerReview } from '@/types';
 
 interface TrackOrderClientProps {
   orderCode: string;
@@ -58,13 +76,19 @@ interface TrackOrderClientProps {
 interface PublicTrackedOrder {
   order_code: string;
   masked_customer_name: string;
+  fulfillment_type: 'delivery' | 'pickup';
+  separate_ice: boolean;
   payment_method?: string;
   delivery_lat: number | null;
   delivery_lng: number | null;
   distance_km: number | null;
+  travel_duration_seconds?: number | null;
   subtotal: number;
   member_discount_amount: number;
   free_drink_discount_amount: number;
+  voucher_code: string | null;
+  voucher_discount_amount: number;
+  first_buyer_promo_amount: number;
   delivery_fee: number;
   grand_total: number;
   status: OrderStatus;
@@ -99,6 +123,12 @@ function mapSanitizedOrder(
   const items: SanitizedTrackingItem[] = rawItems.map(
     (entry: Record<string, unknown>) => ({
       product_name: String(entry.product_name ?? 'Menu Chescoffe'),
+      variant_id:
+        typeof entry.variant_id === 'string' ? entry.variant_id : undefined,
+      variant_label:
+        typeof entry.variant_label === 'string'
+          ? entry.variant_label
+          : undefined,
       temperature: String(entry.temperature ?? 'Ice'),
       sugar_level: String(entry.sugar_level ?? 'Normal'),
       selected_addons: Array.isArray(entry.selected_addons)
@@ -120,9 +150,14 @@ function mapSanitizedOrder(
           typeof data.customer_name === 'string' ? data.customer_name : null
         );
 
+  const fulfillmentType: 'delivery' | 'pickup' =
+    data.fulfillment_type === 'pickup' ? 'pickup' : 'delivery';
+
   return {
     order_code: String(data.order_code ?? id),
     masked_customer_name: maskedName,
+    fulfillment_type: fulfillmentType,
+    separate_ice: Boolean(data.separate_ice),
     payment_method:
       typeof data.payment_method === 'string' ? data.payment_method : undefined,
     delivery_lat:
@@ -130,9 +165,19 @@ function mapSanitizedOrder(
     delivery_lng:
       typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
     distance_km: typeof data.distance_km === 'number' ? data.distance_km : null,
+    travel_duration_seconds:
+      typeof data.travel_duration_seconds === 'number'
+        ? data.travel_duration_seconds
+        : null,
     subtotal: Number(data.subtotal ?? 0),
     member_discount_amount: Number(data.member_discount_amount ?? 0),
     free_drink_discount_amount: Number(data.free_drink_discount_amount ?? 0),
+    voucher_code:
+      typeof data.voucher_code === 'string' && data.voucher_code.trim()
+        ? data.voucher_code.trim()
+        : null,
+    voucher_discount_amount: Number(data.voucher_discount_amount ?? 0),
+    first_buyer_promo_amount: Number(data.first_buyer_promo_amount ?? 0),
     delivery_fee: Number(data.delivery_fee ?? 0),
     grand_total: Number(data.grand_total ?? 0),
     status: (data.status as OrderStatus) ?? 'MENUNGGU',
@@ -160,13 +205,34 @@ function mapSanitizedOrder(
 
 export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
   const isCodeFormatValid = isValidOrderCodeFormat(orderCode);
+  const { user, getIdToken } = useAuth();
 
   const [order, setOrder] = useState<PublicTrackedOrder | null>(null);
   const [loading, setLoading] = useState<boolean>(isCodeFormatValid);
   const [adminWhatsapp, setAdminWhatsapp] = useState(
     DEFAULT_STORE_SETTINGS.admin_whatsapp ?? '6281200000000'
   );
+  const [pickupGate, setPickupGate] = useState(DEFAULT_PICKUP_GATE);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const shareTrackingUrl = useSyncExternalStore(
+    () => () => {},
+    () => window.location.href,
+    () => `/track/${encodeURIComponent(orderCode)}`
+  );
+  const saveTrackingWaUrl = buildWhatsAppSaveTrackingLink(
+    shareTrackingUrl,
+    orderCode
+  );
+
+  // Customer Rating & Review state (visible once order is SELESAI)
+  const [existingReview, setExistingReview] =
+    useState<PublicCustomerReview | null>(null);
+  const [reviewChecked, setReviewChecked] = useState(false);
+  const [selectedRating, setSelectedRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   // 1. Public real-time Firestore subscription on `public_tracking/{orderCode}` with zero-PII server fallback
   useEffect(() => {
@@ -195,6 +261,8 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
               schedulePoll &&
               payload.order.status !== 'SELESAI' &&
               payload.order.status !== 'DIBATALKAN' &&
+              payload.order.status !== 'EXPIRED' &&
+              payload.order.status !== 'STOK_HABIS_REFUND' &&
               pollTimer === null
             ) {
               pollTimer = window.setInterval(() => {
@@ -249,7 +317,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
     };
   }, [orderCode, isCodeFormatValid]);
 
-  // 2. Public subscription to store_settings/main for Admin WhatsApp support link
+  // 2. Public subscription to store_settings/main for Admin WhatsApp & Pick-Up Gate
   useEffect(() => {
     if (!db) {
       return;
@@ -259,10 +327,26 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
       doc(db, 'store_settings', 'main'),
       (snap) => {
         if (snap.exists()) {
-          const wa = snap.data().admin_whatsapp;
+          const data = snap.data();
+          const wa = data.admin_whatsapp;
           if (typeof wa === 'string' && wa.trim().length >= 8) {
             setAdminWhatsapp(wa.trim());
           }
+          setPickupGate({
+            name:
+              typeof data.pickup_gate_name === 'string' &&
+              data.pickup_gate_name.trim()
+                ? data.pickup_gate_name.trim()
+                : DEFAULT_PICKUP_GATE.name,
+            lat:
+              typeof data.pickup_gate_lat === 'number'
+                ? data.pickup_gate_lat
+                : DEFAULT_PICKUP_GATE.lat,
+            lng:
+              typeof data.pickup_gate_lng === 'number'
+                ? data.pickup_gate_lng
+                : DEFAULT_PICKUP_GATE.lng,
+          });
         }
       },
       () => {}
@@ -285,14 +369,112 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
     }
   };
 
-  const activeStepIndex = order ? getTrackingStepIndex(order.status) : -1;
-  const lastStepIndex = TRACKING_STEPS.length - 1;
-  const isCourierLive = order ? isCourierOnTheWay(order.status) : false;
+  const trackingSteps =
+    order?.fulfillment_type === 'pickup'
+      ? PICKUP_TRACKING_STEPS
+      : TRACKING_STEPS;
+  const activeStepIndex = order
+    ? getTrackingStepIndex(order.status, order.fulfillment_type)
+    : -1;
+  const lastStepIndex = trackingSteps.length - 1;
+  const isCourierLive =
+    order && order.fulfillment_type !== 'pickup'
+      ? isCourierOnTheWay(order.status)
+      : false;
+  const isPickupReady =
+    order?.fulfillment_type === 'pickup' && order.status === 'SIAP_DIAMBIL';
   const isCompleted = activeStepIndex === lastStepIndex;
   const adminWaUrl = buildAdminSupportWhatsAppLink(adminWhatsapp, orderCode);
+  const pickupGateWaUrl = buildPickupGateWhatsAppLink(adminWhatsapp, orderCode);
+  const pickupGateMapsUrl = buildGoogleMapsNavigationLink(
+    pickupGate.lat,
+    pickupGate.lng
+  );
+
+  // Sync latest tracking status into localStorage chescoffe_order_history
+  useEffect(() => {
+    if (!order?.status) return;
+    updateOrderHistoryStatus(order.order_code, order.status);
+    window.dispatchEvent(new Event('chescoffe:order-history-updated'));
+  }, [order?.order_code, order?.status]);
+
+  // Fetch existing review when order reaches SELESAI
+  useEffect(() => {
+    if (!isCompleted || !isCodeFormatValid) return;
+    let cancelled = false;
+    const loadExistingReview = async () => {
+      try {
+        const res = await fetch(
+          `/api/reviews?orderCode=${encodeURIComponent(orderCode)}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          review?: PublicCustomerReview | null;
+        };
+        if (!cancelled) {
+          setExistingReview(data.review ?? null);
+          setReviewChecked(true);
+        }
+      } catch {
+        if (!cancelled) setReviewChecked(true);
+      }
+    };
+    void loadExistingReview();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCompleted, isCodeFormatValid, orderCode]);
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewError(null);
+    const trimmedComment = reviewComment.trim();
+    if (trimmedComment.length < 3) {
+      setReviewError('Tulis ulasan singkat minimal 3 karakter.');
+      return;
+    }
+
+    setSubmittingReview(true);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (user) {
+        const token = await getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch('/api/reviews', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          orderCode,
+          rating: selectedRating,
+          comment: trimmedComment,
+        }),
+      });
+      const data = (await res.json()) as {
+        review?: PublicCustomerReview;
+        error?: string;
+      };
+      if (!res.ok || !data.review) {
+        setReviewError(
+          data.error || 'Gagal mengirim ulasan. Coba beberapa saat lagi.'
+        );
+        return;
+      }
+      setExistingReview(data.review);
+      setReviewComment('');
+    } catch {
+      setReviewError('Jaringan terputus saat mengirim ulasan. Coba lagi.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const renderStepIcon = (
-    stepKey: (typeof TRACKING_STEPS)[number]['key'],
+    stepKey: TrackingStepDefinition['key'],
     isDone: boolean,
     isCurrent: boolean
   ) => {
@@ -309,6 +491,8 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
         );
       case 'DIBUAT':
         return <Coffee className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
+      case 'SIAP_DIAMBIL':
+        return <Store className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
       case 'DITERIMA_KURIR':
         return <Package className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
       case 'KURIR_JALAN':
@@ -321,45 +505,57 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F9FAF8] text-[#111827] flex flex-col">
+    <div className="min-h-screen bg-[#F5F7F6] text-[#0A1410] flex flex-col">
       {/* Responsive Top Header */}
-      <header className="sticky top-0 z-40 h-16 bg-[#F9FAF8]/95 backdrop-blur-sm border-b border-[#E5E7EB]">
+      <header className="sticky top-0 z-40 h-16 bg-white/80 backdrop-blur-md backdrop-saturate-150 border-b border-black/5">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
               aria-label="Kembali ke beranda Chescoffe"
-              className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center shrink-0"
+              className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center shrink-0"
             >
               <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
             </Link>
             <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#006041]">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#003D29]">
                 Lacak Pesanan Chescoffe
               </p>
-              <h1 className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[#111827] truncate">
+              <h1 className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[#0A1410] truncate">
                 {orderCode}
               </h1>
             </div>
           </div>
 
-          <MotionButton
-            type="button"
-            onClick={handleCopyTrackingLink}
-            className="h-9 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            {copiedLink ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-[#006041]" strokeWidth={1.5} />
-                <span>Link Tersalin</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>Salin Link</span>
-              </>
-            )}
-          </MotionButton>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={saveTrackingWaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex h-9 px-3.5 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors items-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Simpan ke WA</span>
+            </a>
+
+            <MotionButton
+              type="button"
+              onClick={handleCopyTrackingLink}
+              className="h-9 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.5} />
+                  <span>Link Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>Salin Link</span>
+                </>
+              )}
+            </MotionButton>
+          </div>
         </div>
       </header>
 
@@ -369,10 +565,10 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
         ) : !order ? (
           /* Generic Anti-OSINT Not Found State (zero Firebase/system error leaks) */
           <section className="max-w-md mx-auto my-8 bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center space-y-3.5 shadow-xs">
-            <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] text-[#006041] flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center mx-auto">
               <Coffee className="w-5 h-5" strokeWidth={1.5} />
             </div>
-            <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#111827]">
+            <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#0A1410]">
               Pesanan tidak ditemukan
             </h2>
             <p className="text-xs text-[#4B5563] leading-relaxed">
@@ -384,14 +580,14 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                 href={adminWaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full h-11 rounded-xl bg-[#006041] text-white text-xs font-semibold hover:bg-[#004B32] transition-colors flex items-center justify-center gap-2"
+                className="w-full h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2"
               >
                 <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
                 <span>Hubungi Admin WA</span>
               </a>
               <Link
                 href="/menu"
-                className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:border-[#006041]/40 transition-colors flex items-center justify-center"
+                className="w-full h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center"
               >
                 Pesan Kopi Sekarang
               </Link>
@@ -401,23 +597,89 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
             {/* LEFT COLUMN (5 cols on Desktop): 6-Step Stepper, Proof Photo, Masked Summary */}
             <div className="lg:col-span-5 space-y-5 order-2 lg:order-1">
-              {activeStepIndex === -2 && (
-                <div className="bg-white border border-[#B91C1C]/40 rounded-2xl p-4 flex items-start gap-3">
+              {order.status === 'PERLU_CEK_ADMIN' && (
+                <div
+                  role="status"
+                  className="bg-amber-50 border border-[#B45309]/35 rounded-2xl p-4 flex items-start gap-3"
+                >
+                  <AlertTriangle
+                    className="w-5 h-5 text-[#B45309] shrink-0 mt-0.5"
+                    strokeWidth={1.5}
+                  />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[#B45309]">
+                      Pembayaran Sedang Diverifikasi Admin
+                    </p>
+                    <p className="text-xs text-[#4B5563] leading-relaxed">
+                      Pembayaran diterima setelah batas waktu kunci stok. Admin
+                      sedang memeriksa ketersediaan stok atau memproses bantuan
+                      refund.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {order.status === 'EXPIRED' && (
+                <div
+                  role="alert"
+                  className="bg-white border border-[#B91C1C]/40 rounded-2xl p-4 flex items-start gap-3"
+                >
+                  <Clock
+                    className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5"
+                    strokeWidth={1.5}
+                  />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-[#B91C1C]">
+                      Waktu Pembayaran Habis (Expired)
+                    </p>
+                    <p className="text-xs text-[#4B5563] leading-relaxed">
+                      Batas waktu pembayaran QRIS telah berakhir sehingga stok
+                      dikembalikan otomatis. Silakan buat pesanan baru.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {order.status === 'STOK_HABIS_REFUND' && (
+                <div
+                  role="alert"
+                  className="bg-[#FEF2F2] border border-[#B91C1C]/40 rounded-2xl p-4 flex items-start gap-3"
+                >
                   <XCircle
                     className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5"
                     strokeWidth={1.5}
                   />
                   <div className="space-y-0.5">
                     <p className="text-xs font-semibold text-[#B91C1C]">
-                      Pesanan Dibatalkan
+                      Stok Habis — Dalam Proses Refund
                     </p>
                     <p className="text-xs text-[#4B5563] leading-relaxed">
-                      Pesanan ini telah dibatalkan. Hubungi Admin Chescoffe jika
-                      membutuhkan bantuan lebih lanjut.
+                      Mohon maaf, stok menu habis saat pembayaran terkonfirmasi.
+                      Hubungi Admin WA untuk percepatan pengembalian dana Anda.
                     </p>
                   </div>
                 </div>
               )}
+
+              {activeStepIndex === -2 &&
+                order.status !== 'EXPIRED' &&
+                order.status !== 'STOK_HABIS_REFUND' && (
+                  <div className="bg-white border border-[#B91C1C]/40 rounded-2xl p-4 flex items-start gap-3">
+                    <XCircle
+                      className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5"
+                      strokeWidth={1.5}
+                    />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-[#B91C1C]">
+                        Pesanan Dibatalkan
+                      </p>
+                      <p className="text-xs text-[#4B5563] leading-relaxed">
+                        Pesanan ini telah dibatalkan. Hubungi Admin Chescoffe jika
+                        membutuhkan bantuan lebih lanjut.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
               {/* Realtime 6-Step Status Stepper */}
               <section
@@ -427,7 +689,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                 <div className="flex items-baseline justify-between gap-2 pb-3.5 border-b border-[#E5E7EB]">
                   <h2
                     id="status-stepper-heading"
-                    className="text-sm font-semibold tracking-[-0.02em] text-[#111827]"
+                    className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]"
                   >
                     Status Pesanan Realtime
                   </h2>
@@ -436,13 +698,34 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                   </span>
                 </div>
 
+                {activeStepIndex >= 0 && activeStepIndex < lastStepIndex && (
+                  <div
+                    data-testid="tracking-safe-eta-banner"
+                    className="rounded-xl bg-[#E6F2EE] border border-[#003D29]/15 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#003D29]">
+                      <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span className="font-mono tabular-nums">
+                        {
+                          computeSafeEtaRange({
+                            fulfillmentType: order.fulfillment_type,
+                            status: order.status,
+                            durationSeconds: order.travel_duration_seconds,
+                            distanceKm: order.distance_km,
+                          }).label
+                        }
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 <motion.ol
                   variants={STAGGER_CONTAINER_VARIANTS}
                   initial="hidden"
                   animate="visible"
                   className="space-y-0"
                 >
-                  {TRACKING_STEPS.map((step, index) => {
+                  {trackingSteps.map((step, index) => {
                     const isDone =
                       activeStepIndex > index ||
                       activeStepIndex === lastStepIndex;
@@ -461,7 +744,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                           <span
                             aria-hidden="true"
                             className={`absolute left-4 top-8 -bottom-0.5 w-px ${
-                              isDone ? 'bg-[#006041]' : 'bg-[#E5E7EB]'
+                              isDone ? 'bg-[#003D29]' : 'bg-[#E5E7EB]'
                             }`}
                           />
                         )}
@@ -469,10 +752,10 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                         <div
                           className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
                             isDone
-                              ? 'bg-[#006041] border-[#006041]'
+                              ? 'bg-[#003D29] border-[#003D29]'
                               : isCurrent
-                                ? 'bg-[#004B32] border-[#004B32]'
-                                : 'bg-[#F9FAF8] border-[#E5E7EB]'
+                                ? 'bg-[#002B1D] border-[#002B1D]'
+                                : 'bg-[#F5F7F6] border-[#E5E7EB]'
                           }`}
                         >
                           {renderStepIcon(step.key, isDone, isCurrent)}
@@ -483,14 +766,14 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                             <p
                               className={`text-sm font-semibold tracking-[-0.02em] ${
                                 isDone || isCurrent
-                                  ? 'text-[#111827]'
+                                  ? 'text-[#0A1410]'
                                   : 'text-[#4B5563]'
                               }`}
                             >
                               {step.title}
                             </p>
                             {isCurrent && (
-                              <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#006041]">
+                              <span className="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-[#E6F2EE] text-[#003D29]">
                                 Sekarang
                               </span>
                             )}
@@ -507,14 +790,14 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
 
               {/* "Pesanan Telah Sampai" Arrival Proof Photo Card */}
               {isCompleted && order.deliveryProofPhoto && (
-                <section className="bg-white border border-[#006041]/30 rounded-2xl p-5 space-y-3.5 shadow-xs">
+                <section className="bg-white border border-[#003D29]/30 rounded-2xl p-5 space-y-3.5 shadow-xs">
                   <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#006041] flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
                         <Camera className="w-4 h-4" strokeWidth={1.5} />
                       </div>
                       <div>
-                        <h3 className="text-sm font-semibold text-[#111827]">
+                        <h3 className="text-sm font-semibold text-[#0A1410]">
                           Pesanan Telah Sampai
                         </h3>
                         <p className="text-[11px] text-[#4B5563]">
@@ -523,12 +806,12 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                       </div>
                     </div>
                     {order.completed_at_ms && (
-                      <span className="font-mono tabular-nums text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#006041] shrink-0">
+                      <span className="font-mono tabular-nums text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] shrink-0">
                         {formatOrderTimestamp(order.completed_at_ms)}
                       </span>
                     )}
                   </div>
-                  <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F9FAF8]">
+                  <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F5F7F6]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={order.deliveryProofPhoto}
@@ -536,6 +819,138 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                       className="w-full max-h-64 object-cover"
                     />
                   </div>
+                </section>
+              )}
+
+              {/* "Beri Rating & Ulasan" Card for SELESAI orders */}
+              {isCompleted && reviewChecked && (
+                <section
+                  aria-labelledby="review-card-heading"
+                  className="bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4 shadow-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
+                    <div>
+                      <h3
+                        id="review-card-heading"
+                        className="text-sm font-semibold text-[#0A1410]"
+                      >
+                        {existingReview
+                          ? 'Terima Kasih atas Ulasanmu!'
+                          : 'Beri Rating & Ulasan'}
+                      </h3>
+                      <p className="text-[11px] text-[#4B5563]">
+                        {existingReview
+                          ? 'Ulasanmu tampil di halaman katalog Chescoffe'
+                          : 'Bagaimana rasa kopi dan layanan antar Chescoffe hari ini?'}
+                      </p>
+                    </div>
+                    <span className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
+                      <Star className="w-4 h-4 fill-[#003D29]" strokeWidth={1.5} />
+                    </span>
+                  </div>
+
+                  {existingReview ? (
+                    <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-4 space-y-2">
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Star
+                            key={star}
+                            className={`w-4 h-4 ${
+                              star <= existingReview.rating
+                                ? 'text-[#003D29] fill-[#003D29]'
+                                : 'text-[#D1D5DB]'
+                            }`}
+                            strokeWidth={1.5}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-xs text-[#0A1410] leading-relaxed">
+                        &ldquo;{existingReview.comment}&rdquo;
+                      </p>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitReview} className="space-y-3.5">
+                      <div className="flex items-center gap-1.5">
+                        {[1, 2, 3, 4, 5].map((star) => {
+                          const active = star <= selectedRating;
+                          return (
+                            <motion.button
+                              key={star}
+                              type="button"
+                              whileTap={{ scale: 0.88 }}
+                              transition={{
+                                type: 'spring',
+                                stiffness: 450,
+                                damping: 24,
+                              }}
+                              onClick={() => setSelectedRating(star)}
+                              aria-label={`Beri ${star} bintang`}
+                              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#E6F2EE] border-[#003D29] text-[#003D29]'
+                                  : 'bg-[#F5F7F6] border-[#E5E7EB] text-[#9CA3AF]'
+                              }`}
+                            >
+                              <Star
+                                className={`w-5 h-5 ${
+                                  active ? 'fill-[#003D29]' : ''
+                                }`}
+                                strokeWidth={1.5}
+                              />
+                            </motion.button>
+                          );
+                        })}
+                        <span className="ml-2 font-mono tabular-nums text-xs font-semibold text-[#003D29]">
+                          {selectedRating}/5
+                        </span>
+                      </div>
+
+                      <div>
+                        <textarea
+                          rows={3}
+                          value={reviewComment}
+                          onChange={(e) => setReviewComment(e.target.value)}
+                          maxLength={MAX_REVIEW_COMMENT_LENGTH}
+                          placeholder="Ceritakan pengalamanmu (contoh: Kopinya creamy, gula arennya pas, kurir ramah)..."
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs text-[#0A1410] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#003D29] focus:ring-2 focus:ring-[#003D29]/15 resize-none"
+                        />
+                        <div className="mt-1 flex justify-end">
+                          <span className="font-mono tabular-nums text-[10px] text-[#4B5563]">
+                            {reviewComment.length}/{MAX_REVIEW_COMMENT_LENGTH}
+                          </span>
+                        </div>
+                      </div>
+
+                      {reviewError && (
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-[#B91C1C]"
+                        >
+                          {reviewError}
+                        </p>
+                      )}
+
+                      <MotionButton
+                        type="submit"
+                        disabled={submittingReview}
+                        className="w-full h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {submittingReview ? (
+                          <Loader2
+                            className="w-4 h-4 animate-spin"
+                            strokeWidth={1.5}
+                          />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        )}
+                        <span>
+                          {submittingReview
+                            ? 'Mengirim Ulasan...'
+                            : 'Kirim Rating & Ulasan'}
+                        </span>
+                      </MotionButton>
+                    </form>
+                  )}
                 </section>
               )}
 
@@ -547,26 +962,26 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
                   <h2
                     id="order-summary-heading"
-                    className="text-sm font-semibold tracking-[-0.02em] text-[#111827]"
+                    className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]"
                   >
                     Ringkasan Item
                   </h2>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#006041]">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#003D29]">
                     <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>Privasi Terlindungi</span>
                   </span>
                 </div>
 
                 {/* Masked Recipient Row ONLY — zero phone, email, or house address */}
-                <div className="rounded-xl bg-[#F9FAF8] border border-[#E5E7EB] px-3.5 py-3 flex items-center justify-between gap-3">
+                <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] px-3.5 py-3 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <UserCheck
-                      className="w-4 h-4 text-[#006041] shrink-0"
+                      className="w-4 h-4 text-[#003D29] shrink-0"
                       strokeWidth={1.5}
                     />
                     <div className="min-w-0">
                       <p className="text-[11px] text-[#4B5563]">Penerima</p>
-                      <p className="text-xs font-semibold text-[#111827] truncate">
+                      <p className="text-xs font-semibold text-[#0A1410] truncate">
                         {order.masked_customer_name}
                       </p>
                     </div>
@@ -579,6 +994,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                 <div className="space-y-2.5">
                   {order.items_summary.map((item, idx) => {
                     const options = [
+                      item.variant_label,
                       item.temperature,
                       item.sugar_level,
                       ...(item.selected_addons ?? []).map((a) => a.label),
@@ -590,7 +1006,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                         className="flex items-start justify-between gap-3 text-xs"
                       >
                         <div className="min-w-0 space-y-0.5">
-                          <p className="font-medium text-[#111827]">
+                          <p className="font-medium text-[#0A1410]">
                             <span className="font-mono tabular-nums mr-1.5">
                               {item.quantity}x
                             </span>
@@ -602,7 +1018,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                             </p>
                           )}
                         </div>
-                        <span className="font-mono tabular-nums text-[#111827] whitespace-nowrap shrink-0">
+                        <span className="font-mono tabular-nums text-[#0A1410] whitespace-nowrap shrink-0">
                           {formatRupiah(item.line_total)}
                         </span>
                       </div>
@@ -610,15 +1026,25 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                   })}
                 </div>
 
+                {order.separate_ice && (
+                  <div className="rounded-xl bg-[#E6F2EE]/70 border border-[#003D29]/20 px-3 py-2 flex items-center gap-2 text-[11px] font-medium text-[#002B1D]">
+                    <Snowflake
+                      className="w-3.5 h-3.5 text-[#003D29] shrink-0"
+                      strokeWidth={1.5}
+                    />
+                    <span>Es batu dipisah (Gratis) agar rasa tetap optimal</span>
+                  </div>
+                )}
+
                 <div className="pt-3 border-t border-[#E5E7EB] space-y-1.5 text-xs">
                   <div className="flex justify-between text-[#4B5563]">
                     <span>Subtotal</span>
-                    <span className="font-mono tabular-nums text-[#111827]">
+                    <span className="font-mono tabular-nums text-[#0A1410]">
                       {formatRupiah(order.subtotal)}
                     </span>
                   </div>
                   {order.member_discount_amount > 0 && (
-                    <div className="flex justify-between text-[#006041]">
+                    <div className="flex justify-between text-[#003D29]">
                       <span>Diskon Member 10%</span>
                       <span className="font-mono tabular-nums">
                         -{formatRupiah(order.member_discount_amount)}
@@ -626,20 +1052,43 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                     </div>
                   )}
                   {order.free_drink_discount_amount > 0 && (
-                    <div className="flex justify-between text-[#006041]">
+                    <div className="flex justify-between text-[#003D29]">
                       <span>Voucher Kopi Gratis</span>
                       <span className="font-mono tabular-nums">
                         -{formatRupiah(order.free_drink_discount_amount)}
                       </span>
                     </div>
                   )}
+                  {order.voucher_discount_amount > 0 && (
+                    <div className="flex justify-between text-[#003D29]">
+                      <span>
+                        Voucher{' '}
+                        {order.voucher_code ? order.voucher_code : 'Promo'}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        -{formatRupiah(order.voucher_discount_amount)}
+                      </span>
+                    </div>
+                  )}
+                  {order.first_buyer_promo_amount > 0 && (
+                    <div className="flex justify-between text-[#003D29]">
+                      <span>Promo Order Pertama</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatRupiah(order.first_buyer_promo_amount)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-[#4B5563]">
-                    <span>Ongkos Kirim</span>
-                    <span className="font-mono tabular-nums text-[#111827]">
+                    <span>
+                      {order.fulfillment_type === 'pickup'
+                        ? 'Pick-Up Gerbang Cluster'
+                        : 'Ongkos Kirim'}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#0A1410]">
                       {formatRupiah(order.delivery_fee)}
                     </span>
                   </div>
-                  <div className="pt-2 border-t border-[#E5E7EB] flex justify-between items-baseline text-sm font-semibold text-[#111827]">
+                  <div className="pt-2 border-t border-[#E5E7EB] flex justify-between items-baseline text-sm font-semibold text-[#0A1410]">
                     <span>
                       {order.payment_method === 'cod'
                         ? 'Total Bayar (COD)'
@@ -652,31 +1101,121 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                 </div>
               </section>
 
-              {/* Support CTA with strict rel="noopener noreferrer" */}
-              <a
-                href={adminWaUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-12 rounded-xl bg-[#E6F2EE] border border-[#006041]/25 text-xs font-semibold text-[#006041] hover:bg-[#006041] hover:text-white transition-colors flex items-center justify-center gap-2"
-              >
-                <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
-                <span>Hubungi Admin WA</span>
-              </a>
+              {/* Backup Tracking Link & Admin Support CTA */}
+              <div className="space-y-2.5">
+                <a
+                  href={saveTrackingWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="save-tracking-wa-btn"
+                  className="w-full h-11 rounded-xl bg-white border border-[#003D29]/30 text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors flex items-center justify-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Simpan Link Tracking ke WA Saya</span>
+                </a>
+
+                <a
+                  href={adminWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-12 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors flex items-center justify-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Hubungi Admin WA</span>
+                </a>
+              </div>
             </div>
 
-            {/* RIGHT COLUMN (7 cols on Desktop, sticky top-24; TOP on Mobile during KURIR_JALAN) */}
+            {/* RIGHT COLUMN (7 cols on Desktop, sticky top-24; TOP on Mobile during KURIR_JALAN / SIAP_DIAMBIL) */}
             <div
               className={`lg:col-span-7 lg:sticky lg:top-24 ${
-                isCourierLive ? 'order-1 lg:order-2' : 'order-2 lg:order-2'
+                isCourierLive || isPickupReady
+                  ? 'order-1 lg:order-2'
+                  : 'order-2 lg:order-2'
               }`}
             >
-              <LiveTrackingMap
-                orderCode={order.order_code}
-                customerLat={order.delivery_lat}
-                customerLng={order.delivery_lng}
-                isLiveActive={isCourierLive}
-                isCompleted={isCompleted}
-              />
+              {order.fulfillment_type === 'pickup' ? (
+                <section className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-5 shadow-xs">
+                  <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#E5E7EB]">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
+                        <Store className="w-5 h-5" strokeWidth={1.5} />
+                      </div>
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
+                          Ambil di Gerbang Cluster
+                        </p>
+                        <h2 className="mt-0.5 text-lg font-semibold text-[#0A1410]">
+                          {pickupGate.name}
+                        </h2>
+                      </div>
+                    </div>
+                    <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] shrink-0">
+                      Ongkir Rp 0
+                    </span>
+                  </div>
+
+                  <div
+                    className={`rounded-xl border p-4 space-y-2 ${
+                      isPickupReady
+                        ? 'bg-[#E6F2EE] border-[#003D29]/30'
+                        : 'bg-[#F5F7F6] border-[#E5E7EB]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-[#0A1410]">
+                      {isPickupReady
+                        ? 'Pesananmu sudah siap diambil di Gerbang!'
+                        : isCompleted
+                          ? 'Pesanan sudah diserahkan di Gerbang Cluster.'
+                          : 'Barista sedang menyiapkan pesananmu.'}
+                    </p>
+                    <p className="text-xs text-[#4B5563] leading-relaxed">
+                      {isPickupReady
+                        ? 'Sesampainya di Gerbang Utama Cluster, tekan tombol di bawah untuk mengabari tim Chescoffe lewat WhatsApp.'
+                        : 'Kamu akan melihat status berubah menjadi "Siap Diambil" segera setelah minuman selesai diracik.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <a
+                      href={pickupGateWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="pickup-im-at-gate-btn"
+                      className={`flex-1 h-12 px-4 rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2 ${
+                        isPickupReady
+                          ? 'bg-[#003D29] text-white hover:bg-[#002B1D]'
+                          : 'bg-[#E6F2EE] text-[#003D29] border border-[#003D29]/25 hover:bg-[#003D29] hover:text-white'
+                      }`}
+                    >
+                      <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
+                      <span>Saya Sudah di Gerbang</span>
+                    </a>
+
+                    {pickupGateMapsUrl && (
+                      <a
+                        href={pickupGateMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-12 px-4 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/45 transition-colors flex items-center justify-center gap-2"
+                      >
+                        <MapPin className="w-4 h-4 text-[#003D29]" strokeWidth={1.5} />
+                        <span>Arah Google Maps</span>
+                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      </a>
+                    )}
+                  </div>
+                </section>
+              ) : (
+                <LiveTrackingMap
+                  orderCode={order.order_code}
+                  customerLat={order.delivery_lat}
+                  customerLng={order.delivery_lng}
+                  isLiveActive={isCourierLive}
+                  isCompleted={isCompleted}
+                  adminWhatsapp={adminWhatsapp}
+                />
+              )}
             </div>
           </div>
         )}

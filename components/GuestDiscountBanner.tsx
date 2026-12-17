@@ -16,7 +16,7 @@ export function GuestDiscountBanner() {
     <div
       role="region"
       aria-label="Promo diskon member"
-      className="bg-white border-b border-[#E5E5E0] px-4 py-2.5 flex items-center justify-between gap-2.5"
+      className="bg-white border-b border-[#E5E7EB] px-4 py-2.5 flex items-center justify-between gap-2.5"
     >
       <button
         type="button"
@@ -28,7 +28,7 @@ export function GuestDiscountBanner() {
           className="w-3.5 h-3.5 text-[#B45309] shrink-0"
           strokeWidth={1.5}
         />
-        <p className="text-xs leading-snug text-[#18181B]">
+        <p className="text-xs leading-snug text-[#0A1410]">
           <span className="font-medium text-[#B45309] group-hover:underline">
             Login Google
           </span>{' '}
@@ -44,7 +44,7 @@ export function GuestDiscountBanner() {
         type="button"
         onClick={() => setDismissed(true)}
         aria-label="Tutup banner diskon member"
-        className="w-7 h-7 rounded-md text-[#71717A] hover:text-[#18181B] hover:bg-[#FAF9F6] transition-colors flex items-center justify-center shrink-0"
+        className="w-7 h-7 rounded-md text-[#4B5563] hover:text-[#0A1410] hover:bg-[#F5F7F6] transition-colors flex items-center justify-center shrink-0"
       >
         <X className="w-3.5 h-3.5" strokeWidth={1.5} />
       </button>
