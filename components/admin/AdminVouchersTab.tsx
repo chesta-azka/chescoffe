@@ -13,7 +13,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useAuth } from '@/context/AuthContext';
+import { adminFetch } from '@/lib/adminFetch';
+import { useUI } from '@/context/UIContext';
 import { formatRupiah } from '@/lib/cart-utils';
 import type { Voucher, VoucherType } from '@/types';
 
@@ -48,7 +49,7 @@ function toLocalDateInput(iso: string | null): string {
 }
 
 export function AdminVouchersTab() {
-  const { getIdToken } = useAuth();
+  const { showToast } = useUI();
 
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,25 +75,12 @@ export function AdminVouchersTab() {
   const [nowMs, setNowMs] = useState<number>(0);
 
   const fetchVouchersList = useCallback(async () => {
-    let token = await getIdToken();
-    if (!token) token = await getIdToken(true);
-    if (!token) {
-      throw new Error('Sesi admin tidak valid. Silakan masuk ulang.');
-    }
-
-    const res = await fetch('/api/admin/vouchers', {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      vouchers?: Voucher[];
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(data.error || 'Gagal memuat daftar voucher.');
-    }
+    const data = await adminFetch<{ vouchers?: Voucher[] }>(
+      '/api/admin/vouchers',
+      { method: 'GET' }
+    );
     return Array.isArray(data.vouchers) ? data.vouchers : [];
-  }, [getIdToken]);
+  }, []);
 
   const reloadVouchers = useCallback(async () => {
     setLoading(true);
@@ -166,13 +154,6 @@ export function AdminVouchersTab() {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    let token = await getIdToken();
-    if (!token) token = await getIdToken(true);
-    if (!token) {
-      setErrorMsg('Sesi admin kedaluwarsa. Silakan muat ulang halaman.');
-      return;
-    }
-
     const payload: Record<string, unknown> = {
       code: codeInput.trim().toUpperCase(),
       type: typeInput,
@@ -191,32 +172,26 @@ export function AdminVouchersTab() {
 
     setIsSaving(true);
     try {
-      const res = await fetch('/api/admin/vouchers', {
-        method: editingCode ? 'PATCH' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        voucher?: Voucher;
-        error?: string;
-      };
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal menyimpan voucher.');
-        return;
-      }
-
-      setSuccessMsg(
-        editingCode
-          ? `Voucher ${editingCode} berhasil diperbarui.`
-          : `Voucher ${data.voucher?.code ?? payload.code} berhasil dibuat.`
+      const data = await adminFetch<{ voucher?: Voucher }>(
+        '/api/admin/vouchers',
+        {
+          method: editingCode ? 'PATCH' : 'POST',
+          body: payload,
+        }
       );
+
+      const message = editingCode
+        ? `Voucher ${editingCode} berhasil diperbarui.`
+        : `Voucher ${data.voucher?.code ?? payload.code} berhasil dibuat.`;
+      setSuccessMsg(message);
+      showToast(message, 'success');
       setIsFormOpen(false);
       await reloadVouchers();
-    } catch {
-      setErrorMsg('Koneksi terputus saat menyimpan voucher.');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyimpan voucher.';
+      setErrorMsg(msg);
+      showToast(msg, 'error');
     } finally {
       setIsSaving(false);
     }
@@ -227,37 +202,28 @@ export function AdminVouchersTab() {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      let token = await getIdToken();
-      if (!token) token = await getIdToken(true);
-      if (!token) {
-        setErrorMsg('Sesi admin tidak valid.');
-        return;
-      }
-
-      const res = await fetch('/api/admin/vouchers', {
+      await adminFetch('/api/admin/vouchers', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
+        body: {
           code: voucher.code,
           isActive: !voucher.isActive,
-        }),
+        },
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal mengubah status voucher.');
-        return;
-      }
 
       setVouchers((prev) =>
         prev.map((v) =>
           v.code === voucher.code ? { ...v, isActive: !v.isActive } : v
         )
       );
-    } catch {
-      setErrorMsg('Gagal menghubungi server.');
+      showToast(
+        `Voucher ${voucher.code} ${!voucher.isActive ? 'diaktifkan' : 'dinonaktifkan'}.`,
+        'info'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengubah status voucher.';
+      setErrorMsg(msg);
+      showToast(msg, 'error');
     } finally {
       setTogglingCode(null);
     }
@@ -268,31 +234,19 @@ export function AdminVouchersTab() {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      let token = await getIdToken();
-      if (!token) token = await getIdToken(true);
-      if (!token) {
-        setErrorMsg('Sesi admin tidak valid.');
-        return;
-      }
-
-      const res = await fetch(
-        `/api/admin/vouchers?code=${encodeURIComponent(code)}`,
-        {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal menghapus voucher.');
-        return;
-      }
+      await adminFetch(`/api/admin/vouchers?code=${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+      });
 
       setVouchers((prev) => prev.filter((v) => v.code !== code));
       setConfirmDeleteCode(null);
       setSuccessMsg(`Voucher ${code} dihapus.`);
-    } catch {
-      setErrorMsg('Koneksi terputus saat menghapus voucher.');
+      showToast(`Voucher ${code} dihapus.`, 'info');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus voucher.';
+      setErrorMsg(msg);
+      showToast(msg, 'error');
     } finally {
       setDeletingCode(null);
     }

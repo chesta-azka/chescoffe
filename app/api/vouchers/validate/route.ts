@@ -115,6 +115,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       valid: true,
+      code: voucher.code,
+      discountAmount: evaluation.totalDiscount,
       voucher: {
         code: voucher.code,
         type: voucher.type,

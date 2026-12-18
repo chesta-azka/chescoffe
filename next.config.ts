@@ -7,6 +7,7 @@ export default function nextConfig(phase: string): NextConfig {
   return {
     distDir: isDev ? '.next-dev' : '.next',
     reactStrictMode: true,
+    serverExternalPackages: ['firebase-admin'],
     eslint: {
       ignoreDuringBuilds: true,
     },

@@ -1,4 +1,5 @@
 import { isEmailInAdminList, parseAdminEmailList } from './auth/admin-config';
+import { sanitizeAddressDetail } from './address';
 import type { UserLoyaltyProfile } from '../types';
 
 export const LOYALTY_TARGET_STAMPS = 10;
@@ -131,6 +132,18 @@ export function normalizeLoyaltyProfile(
     phone: typeof raw?.phone === 'string' ? raw.phone.slice(0, 24) : '',
     address: typeof raw?.address === 'string' ? raw.address.slice(0, 240) : '',
     landmark: typeof raw?.landmark === 'string' ? raw.landmark.slice(0, 180) : '',
+    addressDetail:
+      raw?.addressDetail && typeof raw.addressDetail === 'object'
+        ? sanitizeAddressDetail(raw.addressDetail)
+        : undefined,
+    savedLat:
+      typeof raw?.savedLat === 'number' && Number.isFinite(raw.savedLat)
+        ? raw.savedLat
+        : null,
+    savedLng:
+      typeof raw?.savedLng === 'number' && Number.isFinite(raw.savedLng)
+        ? raw.savedLng
+        : null,
     photoURL:
       typeof raw?.photoURL === 'string' && raw.photoURL.trim()
         ? raw.photoURL.trim()

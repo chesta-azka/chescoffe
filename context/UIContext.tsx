@@ -1,6 +1,22 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+export type DynamicToastVariant = 'success' | 'error' | 'info';
+
+export interface DynamicToastPayload {
+  id: number;
+  message: string;
+  variant: DynamicToastVariant;
+}
 
 interface UIContextValue {
   isCartOpen: boolean;
@@ -9,6 +25,13 @@ interface UIContextValue {
   isTrackModalOpen: boolean;
   openTrackModal: () => void;
   closeTrackModal: () => void;
+  toast: DynamicToastPayload | null;
+  showToast: (
+    message: string,
+    variant?: DynamicToastVariant,
+    durationMs?: number
+  ) => void;
+  dismissToast: () => void;
 }
 
 const UIContext = createContext<UIContextValue | null>(null);
@@ -16,6 +39,49 @@ const UIContext = createContext<UIContextValue | null>(null);
 export function UIProvider({ children }: { children: React.ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isTrackModalOpen, setIsTrackModalOpen] = useState(false);
+  const [toast, setToast] = useState<DynamicToastPayload | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      variant: DynamicToastVariant = 'success',
+      durationMs = 2800
+    ) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      toastSeqRef.current += 1;
+      setToast({
+        id: toastSeqRef.current,
+        message,
+        variant,
+      });
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const openCart = useCallback(() => {
     setIsTrackModalOpen(false);
@@ -43,6 +109,9 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       isTrackModalOpen,
       openTrackModal,
       closeTrackModal,
+      toast,
+      showToast,
+      dismissToast,
     }),
     [
       isCartOpen,
@@ -51,6 +120,9 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       isTrackModalOpen,
       openTrackModal,
       closeTrackModal,
+      toast,
+      showToast,
+      dismissToast,
     ]
   );
 

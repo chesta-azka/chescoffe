@@ -20,6 +20,11 @@ import {
 import { createRbpayPayment } from '@/lib/rbpay';
 import { buildPublicTrackingPayload } from '@/lib/tracking';
 import { computeSafeEtaRange } from '@/lib/eta';
+import {
+  formatFullIndonesianAddress,
+  sanitizeAddressDetail,
+  type AddressDetail,
+} from '@/lib/address';
 import { sanitizeTextInput } from '@/lib/security';
 import { checkRateLimit, extractClientIp } from '@/lib/rateLimit';
 import {
@@ -90,12 +95,19 @@ interface CheckoutRequestBody {
     name: string;
     phone: string;
     address_detail?: string;
+    address_detail_structured?: Partial<AddressDetail>;
     landmark?: string;
   };
   location?: {
     lat: number;
     lng: number;
   };
+}
+
+function safeMoney(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.round(num);
 }
 
 class CheckoutConflictError extends Error {
@@ -308,8 +320,20 @@ async function handleCheckoutPost(req: NextRequest) {
   const customerName = sanitizeTextInput(body.customer?.name, 100);
   const customerPhoneRaw =
     typeof body.customer?.phone === 'string' ? body.customer.phone.trim() : '';
-  const rawAddressDetail = sanitizeTextInput(body.customer?.address_detail, 240);
-  const landmark = sanitizeTextInput(body.customer?.landmark, 180);
+  const structuredAddress: AddressDetail | null =
+    body.customer?.address_detail_structured &&
+    typeof body.customer.address_detail_structured === 'object'
+      ? sanitizeAddressDetail(body.customer.address_detail_structured)
+      : null;
+  const formattedFromStructured = structuredAddress
+    ? formatFullIndonesianAddress(structuredAddress)
+    : '';
+  const rawAddressDetail =
+    sanitizeTextInput(body.customer?.address_detail, 240) ||
+    formattedFromStructured;
+  const landmark =
+    sanitizeTextInput(body.customer?.landmark, 180) ||
+    (structuredAddress?.landmark ?? '');
 
   if (customerName.length < 2 || customerName.length > 100) {
     return NextResponse.json(
@@ -1070,9 +1094,12 @@ async function handleCheckoutPost(req: NextRequest) {
           firstBuyerDiscountAmount: firstBuyerEval.discountAmount,
         });
 
-        const grandTotal = antiBoncos.grandTotal;
-        const estimatedProfit =
-          grandTotal - totalHpp - deliveryEval.baseShippingFee;
+        const grandTotal = safeMoney(antiBoncos.grandTotal);
+        const safeTotalHpp = safeMoney(totalHpp);
+        const safeTotalSubsidy = safeMoney(antiBoncos.totalSubsidy);
+        const estimatedProfit = Math.round(
+          grandTotal - safeTotalHpp - safeMoney(deliveryEval.baseShippingFee)
+        );
 
         // Anti-Fiktif COD Gate #2: Verified Account + Max Rp 100.000
         if (paymentMethod === 'cod') {
@@ -1164,6 +1191,10 @@ async function handleCheckoutPost(req: NextRequest) {
           separate_ice: separateIce,
           delivery_address: addressDetail,
           delivery_landmark: landmark,
+          address_detail:
+            fulfillmentType === 'delivery' && structuredAddress
+              ? structuredAddress
+              : null,
           delivery_lat: fulfillmentType === 'delivery' ? lat : null,
           delivery_lng: fulfillmentType === 'delivery' ? lng : null,
           distance_km: fulfillmentType === 'delivery' ? deliveryEval.distanceKm : 0,
@@ -1173,20 +1204,21 @@ async function handleCheckoutPost(req: NextRequest) {
           eta_label: checkoutEta.label,
           route_source: routeSource,
           item_count: itemCount,
-          subtotal,
+          subtotal: safeMoney(subtotal),
           member_discount_rate: memberDiscountRate,
-          member_discount_amount: memberDiscountAmount,
+          member_discount_amount: safeMoney(memberDiscountAmount),
           used_free_drink: usedFreeDrink,
-          free_drink_discount_amount: freeDrinkDiscountAmount,
+          free_drink_discount_amount: safeMoney(freeDrinkDiscountAmount),
           voucher_code: voucherCode,
-          voucher_discount_amount: voucherTotalDiscount,
-          first_buyer_promo_amount: firstBuyerEval.discountAmount,
-          shipping_subsidy_amount:
-            deliveryEval.freeShippingThresholdSubsidy + voucherShippingDiscount,
-          delivery_fee: antiBoncos.effectiveDeliveryFee,
+          voucher_discount_amount: safeMoney(voucherTotalDiscount),
+          first_buyer_promo_amount: safeMoney(firstBuyerEval.discountAmount),
+          shipping_subsidy_amount: safeMoney(
+            deliveryEval.freeShippingThresholdSubsidy + voucherShippingDiscount
+          ),
+          delivery_fee: safeMoney(antiBoncos.effectiveDeliveryFee),
           grand_total: grandTotal,
-          totalHpp,
-          totalSubsidy: antiBoncos.totalSubsidy,
+          totalHpp: safeTotalHpp,
+          totalSubsidy: safeTotalSubsidy,
           estimatedProfit,
           status: initialStatus,
           payment_method: paymentMethod,
@@ -1391,10 +1423,15 @@ async function handleCheckoutPost(req: NextRequest) {
           console.error('Stock rollback after RBPay failure failed:', rollbackErr);
         }
 
+        const specificGatewayError =
+          error instanceof Error && error.message.trim()
+            ? sanitizeTextInput(error.message, 200)
+            : 'Gagal membuat transaksi pembayaran QRIS RBPay. Silakan coba beberapa saat lagi.';
+
         return NextResponse.json(
           {
-            error:
-              'Gagal membuat transaksi pembayaran RBPay. Silakan coba beberapa saat lagi.',
+            error: specificGatewayError,
+            code: 'PAYMENT_GATEWAY_ERROR',
           },
           { status: 502 }
         );
@@ -1607,9 +1644,13 @@ async function handleCheckoutPost(req: NextRequest) {
         callback_url: `${appUrl}/api/webhook/rbpay`,
         return_url: `${appUrl}/checkout?order=${encodeURIComponent(orderCode)}`,
       });
-    } catch {
+    } catch (error) {
+      const specificGatewayError =
+        error instanceof Error && error.message.trim()
+          ? sanitizeTextInput(error.message, 200)
+          : 'Gagal membuat transaksi pembayaran QRIS RBPay. Silakan coba beberapa saat lagi.';
       return NextResponse.json(
-        { error: 'Gagal membuat transaksi pembayaran RBPay. Silakan coba beberapa saat lagi.' },
+        { error: specificGatewayError, code: 'PAYMENT_GATEWAY_ERROR' },
         { status: 502 }
       );
     }

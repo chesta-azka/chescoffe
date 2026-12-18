@@ -13,10 +13,12 @@ import {
   Coffee,
   Plus,
   RotateCcw,
+  Search,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
+import { useUI } from '@/context/UIContext';
 import { useStoreCatalog } from '@/hooks/useStoreCatalog';
 import { getFeaturedProducts } from '@/lib/catalog-utils';
 import { formatRupiah } from '@/lib/cart-utils';
@@ -28,6 +30,7 @@ import {
   type LocalOrderHistoryEntry,
 } from '@/lib/order-history';
 import {
+  calculateDiscountPercent,
   getDefaultVariantForProduct,
   getLowestAvailableVariantPrice,
 } from '@/lib/product-variants';
@@ -36,13 +39,9 @@ import {
   STAGGER_CONTAINER_VARIANTS,
   STAGGER_ITEM_VARIANTS,
 } from '@/lib/motion';
-import { PersonalHomeHeader } from '@/components/PersonalHomeHeader';
+import { BuyerAppShell } from '@/components/BuyerAppShell';
 import { PromoBannerCarousel } from '@/components/PromoBannerCarousel';
-import { ProductCard } from '@/components/ProductCard';
-import { MenuGridSkeleton } from '@/components/ProductSkeleton';
 import { ProductCustomizeSheet } from '@/components/ProductCustomizeSheet';
-import { CartDrawer } from '@/components/CartDrawer';
-import { TrackOrderModal } from '@/components/TrackOrderModal';
 import { ReviewsShowcase } from '@/components/ReviewsShowcase';
 import { LoyaltyCard } from '@/components/LoyaltyCard';
 import { CatalogRatingBadge } from '@/components/CatalogRatingBadge';
@@ -73,14 +72,26 @@ function formatLiveOrderStatusLabel(status: string): string {
   }
 }
 
+const SIZE_FILTER_PILLS = [
+  { label: 'Semua', href: '/menu' },
+  { label: 'Cup', href: '/menu?size=cup' },
+  { label: '250ml', href: '/menu?size=250ml' },
+  { label: '1 Liter', href: '/menu?size=1liter' },
+] as const;
+
 export function LandingClient() {
   const router = useRouter();
   const { products, storeSettings, isLoading } = useStoreCatalog();
   const { addItem } = useCart();
+  const { showToast } = useUI();
 
+  const [homeSearch, setHomeSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [orderHistory, setOrderHistory] = useState<LocalOrderHistoryEntry[]>([]);
-  const [reorderedId, setReorderedId] = useState<string | null>(null);
+  const [orderHistory, setOrderHistory] = useState<LocalOrderHistoryEntry[]>(
+    []
+  );
+  const [addedFeedbackId, setAddedFeedbackId] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const syncHistory = () => {
@@ -97,11 +108,11 @@ export function LandingClient() {
   }, []);
 
   const activeLiveOrder = useMemo(
-    () => orderHistory.find((entry) => isActiveOrderStatus(entry.status)) ?? null,
+    () =>
+      orderHistory.find((entry) => isActiveOrderStatus(entry.status)) ?? null,
     [orderHistory]
   );
 
-  // Match previously ordered favorite products from local order history
   const favoriteReorderProducts = useMemo(() => {
     if (orderHistory.length === 0 || products.length === 0) return [];
     const matched = new Map<string, Product>();
@@ -119,7 +130,7 @@ export function LandingClient() {
   }, [orderHistory, products]);
 
   const bestSellerProducts = useMemo(
-    () => getFeaturedProducts(products, 4),
+    () => getFeaturedProducts(products, 5),
     [products]
   );
 
@@ -131,9 +142,22 @@ export function LandingClient() {
     [router]
   );
 
+  const handleHomeSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = homeSearch.trim();
+    router.push(q ? `/menu?q=${encodeURIComponent(q)}` : '/menu');
+  };
+
   const handleInstantAddProduct = useCallback(
     (product: Product) => {
-      if (!storeSettings.is_open || !product.is_available) return;
+      if (!storeSettings.is_open) {
+        showToast('Kedai sedang tutup sementara', 'info');
+        return;
+      }
+      if (!product.is_available) {
+        showToast('Stok menu ini sedang habis', 'info');
+        return;
+      }
       const variant = getDefaultVariantForProduct(product);
       addItem({
         product,
@@ -145,335 +169,455 @@ export function LandingClient() {
         note: '',
         quantity: 1,
       });
-    },
-    [addItem, storeSettings.is_open]
-  );
-
-  const handleQuickReorder = useCallback(
-    (product: Product) => {
-      handleInstantAddProduct(product);
-      setReorderedId(product.id);
+      setAddedFeedbackId(product.id);
+      showToast(`${product.name} ditambahkan ke keranjang`, 'success');
       window.setTimeout(() => {
-        setReorderedId((curr) => (curr === product.id ? null : curr));
-      }, 1200);
+        setAddedFeedbackId((curr) => (curr === product.id ? null : curr));
+      }, 1100);
     },
-    [handleInstantAddProduct]
+    [addItem, showToast, storeSettings.is_open]
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7F6] text-[#0A1410] pb-32 md:pb-0">
-      {/* 1. Compact Personal Header (Sticky Apple Glass) */}
-      <PersonalHomeHeader
-        isOpen={storeSettings.is_open}
-        openHour={storeSettings.open_hour}
-        closeHour={storeSettings.close_hour}
-      />
+    <BuyerAppShell
+      mode="home"
+      isOpen={storeSettings.is_open}
+      openHour={storeSettings.open_hour}
+      closeHour={storeSettings.close_hour}
+    >
+      {/* 1. Apple Liquid Glass Search Bar Pill */}
+      <form
+        onSubmit={handleHomeSearchSubmit}
+        role="search"
+        aria-label="Cari menu Chescoffe"
+        className="relative"
+      >
+        <Search
+          className="w-4 h-4 text-[#003D29]/70 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+          strokeWidth={2}
+        />
+        <input
+          type="search"
+          value={homeSearch}
+          onChange={(e) => setHomeSearch(e.target.value)}
+          placeholder="Cari kopi susu, matcha, atau 1 liter..."
+          aria-label="Cari minuman favoritmu"
+          data-testid="home-glass-search"
+          className="w-full h-12 pl-11 pr-20 rounded-full glass-light text-sm text-[#0A1410] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#003D29]/25 transition-all"
+        />
+        <button
+          type="submit"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 px-4 rounded-full bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] active:scale-[0.97] transition-all cursor-pointer"
+        >
+          Cari
+        </button>
+      </form>
 
-      <main className="flex-1 w-full">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-8 space-y-6 sm:space-y-8">
-          {/* 2. Hero Carousel "Luxury Hard-Selling" (4s auto-slide + Glass Bottom Bar) */}
-          <section aria-label="Promo unggulan Chescoffe">
-            <PromoBannerCarousel variant="hero" showTrustStrip />
-          </section>
+      {/* 2. Hero Carousel "Luxury Hard-Selling" */}
+      <section aria-label="Promo unggulan Chescoffe">
+        <PromoBannerCarousel variant="hero" showTrustStrip={false} />
+      </section>
 
-          {/* 3A. Conditional Live Order Tracking Pill */}
-          {activeLiveOrder && (
-            <section aria-label="Pesanan aktif">
-              <Link
-                href={`/track/${encodeURIComponent(activeLiveOrder.orderCode)}`}
-                data-testid="live-order-pill"
-                className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#003D29] text-white shadow-[0_10px_26px_rgba(0,61,41,0.18)] hover:bg-[#002B1D] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="relative flex h-2.5 w-2.5 shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
-                  </span>
-                  <p className="text-xs sm:text-sm font-medium truncate">
-                    Pesanan{' '}
-                    <span className="font-mono tabular-nums font-bold text-[#E6F2EE]">
-                      #{activeLiveOrder.orderCode}
-                    </span>{' '}
-                    sedang {formatLiveOrderStatusLabel(activeLiveOrder.status)}
-                  </p>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#E6F2EE] shrink-0">
-                  <span>Lacak</span>
-                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
-                </span>
-              </Link>
-            </section>
-          )}
-
-          {/* 3B. Two Compact Order Mode Cards */}
-          <section
-            aria-label="Pilih cara pemesanan"
-            className="grid grid-cols-2 gap-3 sm:gap-4"
-            data-testid="quick-order-modes"
+      {/* 3A. Conditional Live Order Tracking Pill */}
+      {activeLiveOrder && (
+        <section aria-label="Pesanan aktif">
+          <Link
+            href={`/track/${encodeURIComponent(activeLiveOrder.orderCode)}`}
+            data-testid="live-order-pill"
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-full glass-forest text-white active:scale-[0.98] transition-transform"
           >
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96, transition: BUTTON_TAP_SPRING }}
-              onClick={() => handleChooseOrderMode('delivery')}
-              className="group text-left bg-white border border-black/5 rounded-2xl p-4 sm:p-5 shadow-[0_4px_20px_rgba(0,61,41,0.05)] hover:border-[#003D29]/40 hover:shadow-[0_10px_28px_rgba(0,61,41,0.09)] transition-all flex items-start sm:items-center justify-between gap-3 cursor-pointer"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
-                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#E6F2EE] text-[#003D29] group-hover:bg-[#003D29] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
-                  <Bike className="w-5 h-5" strokeWidth={1.75} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm sm:text-base font-semibold tracking-[-0.02em] text-[#0A1410] truncate">
-                    Antar ke Alamat
-                  </p>
-                  <p className="mt-0.5 text-[11px] sm:text-xs text-[#4B5563] line-clamp-1">
-                    Gratis ongkir 0–4 km
-                  </p>
-                </div>
-              </div>
-              <ChevronRight
-                className="w-4 h-4 text-[#9CA3AF] group-hover:text-[#003D29] shrink-0 hidden sm:block transition-colors"
-                strokeWidth={1.75}
-              />
-            </motion.button>
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
+              </span>
+              <p className="text-xs font-medium truncate">
+                <span className="font-mono tabular-nums font-bold text-[#E6F2EE]">
+                  #{activeLiveOrder.orderCode}
+                </span>{' '}
+                · {formatLiveOrderStatusLabel(activeLiveOrder.status)}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#E6F2EE] shrink-0">
+              <span>Lacak</span>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+            </span>
+          </Link>
+        </section>
+      )}
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96, transition: BUTTON_TAP_SPRING }}
-              onClick={() => handleChooseOrderMode('pickup')}
-              className="group text-left bg-white border border-black/5 rounded-2xl p-4 sm:p-5 shadow-[0_4px_20px_rgba(0,61,41,0.05)] hover:border-[#003D29]/40 hover:shadow-[0_10px_28px_rgba(0,61,41,0.09)] transition-all flex items-start sm:items-center justify-between gap-3 cursor-pointer"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
-                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#E6F2EE] text-[#003D29] group-hover:bg-[#003D29] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
-                  <ShoppingBag className="w-5 h-5" strokeWidth={1.75} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm sm:text-base font-semibold tracking-[-0.02em] text-[#0A1410] truncate">
-                    Ambil di Gerbang
-                  </p>
-                  <p className="mt-0.5 text-[11px] sm:text-xs text-[#4B5563] line-clamp-1">
-                    Gratis ongkir &amp; tanpa antre
-                  </p>
-                </div>
-              </div>
-              <ChevronRight
-                className="w-4 h-4 text-[#9CA3AF] group-hover:text-[#003D29] shrink-0 hidden sm:block transition-colors"
-                strokeWidth={1.75}
-              />
-            </motion.button>
-          </section>
+      {/* 3B. Two Quick Order Mode Cards */}
+      <section
+        aria-label="Pilih cara pemesanan"
+        className="grid grid-cols-2 gap-3"
+        data-testid="quick-order-modes"
+      >
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.97, transition: BUTTON_TAP_SPRING }}
+          onClick={() => handleChooseOrderMode('delivery')}
+          className="group text-left glass-card-list rounded-[22px] p-4 hover:border-[#003D29]/35 transition-all flex items-center justify-between gap-2.5 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-[#E6F2EE] text-[#003D29] group-hover:bg-[#003D29] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
+              <Bike className="w-4 h-4" strokeWidth={1.85} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold tracking-[-0.015em] text-[#0A1410] truncate">
+                Antar
+              </p>
+              <p className="text-[11px] text-[#4B5563] truncate">
+                Gratis 0–4 km
+              </p>
+            </div>
+          </div>
+          <ChevronRight
+            className="w-4 h-4 text-[#9CA3AF] group-hover:text-[#003D29] shrink-0"
+            strokeWidth={1.85}
+          />
+        </motion.button>
 
-          {/* 4A. Conditional "Pesan Lagi Favoritmu" Shelf */}
-          {favoriteReorderProducts.length > 0 && (
-            <section
-              aria-label="Pesan lagi favoritmu"
-              className="space-y-3"
-              data-testid="reorder-favorites-shelf"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <RotateCcw
-                    className="w-4 h-4 text-[#003D29]"
-                    strokeWidth={1.75}
-                  />
-                  <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-[#0A1410]">
-                    Pesan Lagi Favoritmu
-                  </h2>
-                </div>
-                <Link
-                  href="/orders"
-                  className="text-xs font-semibold text-[#003D29] hover:text-[#002B1D] transition-colors"
-                >
-                  Riwayat →
-                </Link>
-              </div>
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.97, transition: BUTTON_TAP_SPRING }}
+          onClick={() => handleChooseOrderMode('pickup')}
+          className="group text-left glass-card-list rounded-[22px] p-4 hover:border-[#003D29]/35 transition-all flex items-center justify-between gap-2.5 cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-[#E6F2EE] text-[#003D29] group-hover:bg-[#003D29] group-hover:text-white transition-colors flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-4 h-4" strokeWidth={1.85} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[13px] font-bold tracking-[-0.015em] text-[#0A1410] truncate">
+                Pick-Up
+              </p>
+              <p className="text-[11px] text-[#4B5563] truncate">
+                Gerbang Cluster
+              </p>
+            </div>
+          </div>
+          <ChevronRight
+            className="w-4 h-4 text-[#9CA3AF] group-hover:text-[#003D29] shrink-0"
+            strokeWidth={1.85}
+          />
+        </motion.button>
+      </section>
 
-              <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-                {favoriteReorderProducts.map((product) => {
-                  const price = getLowestAvailableVariantPrice(product);
-                  const cover = optimizeCloudinaryUrl(
-                    product.images?.[0] || product.image_url
-                  );
-                  const added = reorderedId === product.id;
-                  return (
-                    <div
-                      key={product.id}
-                      className="min-w-[230px] sm:min-w-[250px] bg-white border border-black/5 rounded-2xl p-3 shadow-[0_4px_20px_rgba(0,61,41,0.05)] flex items-center gap-3 shrink-0"
-                    >
-                      <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-[#E6F2EE] shrink-0">
-                        {cover ? (
-                          <Image
-                            src={cover}
-                            alt={product.name}
-                            fill
-                            loading="lazy"
-                            sizes="56px"
-                            referrerPolicy="no-referrer"
-                            className="object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-[#003D29]">
-                            <Coffee className="w-5 h-5" strokeWidth={1.5} />
-                          </div>
-                        )}
-                      </div>
+      {/* 4. Signature Ombe Coffee iOS Horizontal "Paling Laris" Shelf (Floating Cup + Glass Forest) */}
+      <section
+        aria-label="Menu paling laris"
+        className="space-y-2"
+        data-testid="best-sellers-shelf"
+      >
+        <div className="flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#003D29]">
+                Favorit Sukamulya
+              </p>
+              <CatalogRatingBadge />
+            </div>
+            <h2 className="mt-0.5 text-[20px] font-bold tracking-[-0.025em] text-[#0A1410]">
+              Paling Laris
+            </h2>
+          </div>
 
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm font-semibold text-[#0A1410] truncate">
-                          {product.name}
-                        </p>
-                        <p className="mt-0.5 font-mono tabular-nums text-xs font-semibold text-[#003D29]">
-                          {formatRupiah(price)}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!storeSettings.is_open || !product.is_available}
-                        onClick={() => handleQuickReorder(product)}
-                        aria-label={`Pesan lagi ${product.name}`}
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40 ${
-                          added
-                            ? 'bg-[#003D29] text-white'
-                            : 'bg-[#E6F2EE] text-[#003D29] hover:bg-[#003D29] hover:text-white'
-                        }`}
-                      >
-                        {added ? (
-                          <Check className="w-4 h-4" strokeWidth={2.25} />
-                        ) : (
-                          <Plus className="w-4 h-4" strokeWidth={2} />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 4B. "Paling Laris" Shelf (Instant Add +, Solid White Cards, Zero Backdrop Blur) */}
-          <section
-            aria-label="Menu paling laris"
-            className="space-y-4"
-            data-testid="best-sellers-shelf"
+          <Link
+            href="/menu"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] transition-colors whitespace-nowrap"
           >
-            <div className="flex items-end justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#003D29] whitespace-nowrap">
-                    Favorit Sukamulya
-                  </p>
-                  <CatalogRatingBadge />
-                </div>
-                <h2 className="mt-1 text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-[#0A1410]">
-                  Paling Laris
-                </h2>
-              </div>
-
-              <Link
-                href="/menu"
-                className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#003D29] hover:text-[#002B1D] transition-colors whitespace-nowrap"
-              >
-                <span>Lihat Semua</span>
-                <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
-              </Link>
-            </div>
-
-            {isLoading && bestSellerProducts.length === 0 ? (
-              <MenuGridSkeleton count={4} />
-            ) : (
-              <motion.div
-                variants={STAGGER_CONTAINER_VARIANTS}
-                initial="hidden"
-                animate="visible"
-                className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-5"
-              >
-                {bestSellerProducts.map((product) => (
-                  <motion.div
-                    key={product.id}
-                    variants={STAGGER_ITEM_VARIANTS}
-                    className="w-[185px] min-w-[185px] snap-start sm:w-auto sm:min-w-0"
-                  >
-                    <ProductCard
-                      product={product}
-                      onSelect={setSelectedProduct}
-                      onQuickAdd={handleInstantAddProduct}
-                      badgeText="Terlaris"
-                      compact
-                      isStoreClosed={!storeSettings.is_open}
-                    />
-                  </motion.div>
-                ))}
-              </motion.div>
-            )}
-          </section>
-
-          {/* 5. Editorial "Upsell 1 Liter" Deep Forest Banner Card */}
-          <section aria-label="Paket hemat 1 liter" data-testid="upsell-1liter-card">
-            <div className="relative overflow-hidden rounded-3xl bg-[#003D29] text-white border border-black/10 shadow-[0_14px_34px_rgba(0,61,41,0.18)]">
-              <div className="grid grid-cols-1 md:grid-cols-12 items-center">
-                <div className="md:col-span-8 p-6 sm:p-8 lg:p-10 space-y-4 relative z-10">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/12 border border-white/20 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]">
-                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>Best Value · Stok Kulkas</span>
-                  </span>
-
-                  <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] leading-[1.15] text-white [text-wrap:balance]">
-                    Ngapain beli satuan? Paket 1 Liter = 5 Gelas, Lebih Hemat!
-                  </h2>
-
-                  <p className="text-xs sm:text-sm text-white/80 leading-relaxed max-w-xl">
-                    Botol segel higienis tahan hingga 3 hari di kulkas — cocok untuk kerja dari rumah, kumpul keluarga, atau stok ngopi harian dengan harga jauh lebih irit.
-                  </p>
-
-                  <div className="pt-1">
-                    <Link
-                      href="/menu?size=1liter"
-                      className="h-11 px-5 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white text-xs sm:text-sm font-semibold transition-all inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
-                    >
-                      <span>Lihat Paket 1 Liter</span>
-                      <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
-                    </Link>
-                  </div>
-                </div>
-
-                <div className="hidden md:block md:col-span-4 relative h-full min-h-[240px]">
-                  <Image
-                    src="/images/literan-signature-bottle.jpg"
-                    alt="Botol kopi 1 Liter Chescoffe"
-                    fill
-                    loading="lazy"
-                    sizes="360px"
-                    referrerPolicy="no-referrer"
-                    className="object-cover"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-r from-[#003D29] via-[#003D29]/30 to-transparent"
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 6. Digital 10-Stamp Loyalty Card */}
-          <section id="loyalty-card" aria-label="Kartu Stempel Member">
-            <LoyaltyCard />
-          </section>
+            <span>Lihat Semua</span>
+            <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+          </Link>
         </div>
 
-        {/* 7. Social Proof: Customer Reviews Showcase */}
-        <ReviewsShowcase />
-      </main>
+        {isLoading && bestSellerProducts.length === 0 ? (
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pt-8 pb-2 -mx-5 px-5">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="w-[184px] h-[220px] shrink-0 rounded-[24px] chescoffe-shimmer"
+              />
+            ))}
+          </div>
+        ) : (
+          <motion.div
+            variants={STAGGER_CONTAINER_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-10 pb-3 -mx-5 px-5"
+          >
+            {bestSellerProducts.map((product) => {
+              const defaultVariant = getDefaultVariantForProduct(product);
+              const lowestPrice = getLowestAvailableVariantPrice(product);
+              const comparePrice = defaultVariant.compareAtPrice;
+              const discountPct = calculateDiscountPercent(
+                defaultVariant.price,
+                comparePrice
+              );
+              const cover = optimizeCloudinaryUrl(
+                product.images?.[0] || product.image_url
+              );
+              const isAdded = addedFeedbackId === product.id;
+              const isUnavailable =
+                !storeSettings.is_open || !product.is_available;
 
-      <Footer storeSettings={storeSettings} />
+              return (
+                <motion.article
+                  key={product.id}
+                  variants={STAGGER_ITEM_VARIANTS}
+                  data-testid={`ombe-bestseller-card-${product.id}`}
+                  className="relative w-[184px] shrink-0 snap-start rounded-[24px] glass-forest p-4 pt-16 text-white flex flex-col justify-between"
+                >
+                  {/* Floating WebP Drink Cup popping out above top edge */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(product)}
+                    aria-label={`Lihat detail ${product.name}`}
+                    className="absolute -top-10 left-1/2 -translate-x-1/2 w-[96px] h-[96px] rounded-full overflow-hidden ring-4 ring-white/25 bg-[#002B1D] drop-shadow-[0_14px_18px_rgba(0,0,0,0.34)] active:scale-95 transition-transform cursor-pointer"
+                  >
+                    {cover && !failedImages[product.id] ? (
+                      <Image
+                        src={cover}
+                        alt={product.name}
+                        fill
+                        sizes="96px"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImages((prev) => ({
+                            ...prev,
+                            [product.id]: true,
+                          }))
+                        }
+                        className="object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[#E6F2EE]/70">
+                        <Coffee className="w-8 h-8" strokeWidth={1.5} />
+                      </div>
+                    )}
+                  </button>
+
+                  {discountPct ? (
+                    <span className="absolute top-3 left-3 px-2 py-0.5 rounded-full bg-white/15 border border-white/20 font-mono tabular-nums text-[10px] font-semibold text-[#E6F2EE]">
+                      Hemat {discountPct}%
+                    </span>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(product)}
+                    className="text-left space-y-1 cursor-pointer"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]/75 truncate">
+                      {product.category}
+                    </p>
+                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] leading-snug text-white line-clamp-2 min-h-[2.45rem]">
+                      {product.name}
+                    </h3>
+                  </button>
+
+                  <div className="mt-4 flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      {discountPct && comparePrice ? (
+                        <p className="font-mono tabular-nums text-[11px] text-white/55 line-through leading-none mb-0.5">
+                          {formatRupiah(comparePrice)}
+                        </p>
+                      ) : null}
+                      <p className="font-mono tabular-nums text-[16px] font-bold text-white leading-tight">
+                        {formatRupiah(lowestPrice)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isUnavailable}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleInstantAddProduct(product);
+                      }}
+                      data-testid={`quick-add-${product.id}`}
+                      aria-label={`Tambah cepat ${product.name}`}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 active:scale-[0.93] transition-all cursor-pointer disabled:opacity-40 ${
+                        isAdded
+                          ? 'bg-emerald-400 text-[#002B1D]'
+                          : 'bg-white/20 hover:bg-white/30 border border-white/30 text-white'
+                      }`}
+                    >
+                      {isAdded ? (
+                        <Check className="w-4 h-4" strokeWidth={2.5} />
+                      ) : (
+                        <Plus className="w-4 h-4" strokeWidth={2.25} />
+                      )}
+                    </button>
+                  </div>
+                </motion.article>
+              );
+            })}
+          </motion.div>
+        )}
+      </section>
+
+      {/* 5. Quick Variant Filter Pills */}
+      <section aria-label="Filter cepat ukuran" className="space-y-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5">
+          {SIZE_FILTER_PILLS.map((pill, idx) => (
+            <Link
+              key={pill.label}
+              href={pill.href}
+              className={`h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center active:scale-[0.97] transition-all ${
+                idx === 0
+                  ? 'bg-[#003D29] text-white shadow-[0_6px_16px_rgba(0,61,41,0.22)]'
+                  : 'glass-light text-[#0A1410] hover:border-[#003D29]/35'
+              }`}
+            >
+              {pill.label}
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* 6. Conditional "Pesan Lagi Favoritmu" Shelf (Zero blur on scroll list) */}
+      {favoriteReorderProducts.length > 0 && (
+        <section
+          aria-label="Pesan lagi favoritmu"
+          className="space-y-3"
+          data-testid="reorder-favorites-shelf"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <RotateCcw
+                className="w-4 h-4 text-[#003D29]"
+                strokeWidth={1.85}
+              />
+              <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#0A1410]">
+                Pesan Lagi Favoritmu
+              </h2>
+            </div>
+            <Link
+              href="/orders"
+              className="text-xs font-semibold text-[#003D29] hover:text-[#002B1D]"
+            >
+              Riwayat →
+            </Link>
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-5 px-5">
+            {favoriteReorderProducts.map((product) => {
+              const price = getLowestAvailableVariantPrice(product);
+              const cover = optimizeCloudinaryUrl(
+                product.images?.[0] || product.image_url
+              );
+              const added = addedFeedbackId === product.id;
+              return (
+                <div
+                  key={product.id}
+                  className="min-w-[228px] glass-card-list rounded-[22px] p-3 flex items-center gap-3 shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(product)}
+                    className="relative w-12 h-12 rounded-2xl overflow-hidden bg-[#E6F2EE] shrink-0 cursor-pointer"
+                  >
+                    {cover ? (
+                      <Image
+                        src={cover}
+                        alt={product.name}
+                        fill
+                        loading="lazy"
+                        sizes="48px"
+                        referrerPolicy="no-referrer"
+                        className="object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[#003D29]">
+                        <Coffee className="w-5 h-5" strokeWidth={1.5} />
+                      </div>
+                    )}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#0A1410] truncate">
+                      {product.name}
+                    </p>
+                    <p className="mt-0.5 font-mono tabular-nums text-xs font-semibold text-[#003D29]">
+                      {formatRupiah(price)}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!storeSettings.is_open || !product.is_available}
+                    onClick={() => handleInstantAddProduct(product)}
+                    aria-label={`Pesan lagi ${product.name}`}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 active:scale-[0.95] transition-all cursor-pointer disabled:opacity-40 ${
+                      added
+                        ? 'bg-[#003D29] text-white'
+                        : 'bg-[#E6F2EE] text-[#003D29] hover:bg-[#003D29] hover:text-white'
+                    }`}
+                  >
+                    {added ? (
+                      <Check className="w-4 h-4" strokeWidth={2.25} />
+                    ) : (
+                      <Plus className="w-4 h-4" strokeWidth={2} />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 7. Glass-Forest Upsell 1 Liter Card */}
+      <section aria-label="Paket hemat 1 liter" data-testid="upsell-1liter-card">
+        <div className="relative overflow-hidden rounded-[26px] glass-forest text-white p-6 space-y-3.5">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-[0.08em] text-[#E6F2EE]">
+            <Sparkles className="w-3 h-3" strokeWidth={2} />
+            <span>Best Value · Stok Kulkas</span>
+          </span>
+
+          <h2 className="text-[20px] sm:text-2xl font-bold tracking-[-0.025em] leading-snug text-white [text-wrap:balance]">
+            Paket 1 Liter = 5 Gelas, Lebih Hemat!
+          </h2>
+
+          <p className="text-[13px] text-white/80 leading-relaxed">
+            Botol segel higienis tahan hingga 3 hari di kulkas — cocok untuk
+            kerja dari rumah atau stok ngopi harian bareng keluarga.
+          </p>
+
+          <div className="pt-1">
+            <Link
+              href="/menu?size=1liter"
+              className="h-11 px-5 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] active:scale-[0.97] text-xs font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
+            >
+              <span>Lihat Paket 1 Liter</span>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* 8. Digital 10-Stamp Loyalty Card */}
+      <section id="loyalty-card" aria-label="Kartu Stempel Member">
+        <LoyaltyCard compact />
+      </section>
+
+      {/* 9. Social Proof: Customer Reviews Showcase */}
+      <div className="-mx-5">
+        <ReviewsShowcase compact />
+      </div>
+
+      {/* Compact Footer */}
+      <div className="-mx-5">
+        <Footer storeSettings={storeSettings} />
+      </div>
 
       <ProductCustomizeSheet
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={addItem}
       />
-      <CartDrawer />
-      <TrackOrderModal />
-    </div>
+    </BuyerAppShell>
   );
 }

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
-  ArrowLeft,
   Bike,
   Camera,
   Check,
@@ -35,6 +34,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { useAuth } from '@/context/AuthContext';
+import { useUI } from '@/context/UIContext';
+import { BuyerAppShell } from '@/components/BuyerAppShell';
 import { LiveTrackingMap } from '@/components/LiveTrackingMap';
 import { formatRupiah } from '@/lib/cart-utils';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
@@ -206,6 +207,7 @@ function mapSanitizedOrder(
 export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
   const isCodeFormatValid = isValidOrderCodeFormat(orderCode);
   const { user, getIdToken } = useAuth();
+  const { showToast } = useUI();
 
   const [order, setOrder] = useState<PublicTrackedOrder | null>(null);
   const [loading, setLoading] = useState<boolean>(isCodeFormatValid);
@@ -363,6 +365,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
           : `/track/${encodeURIComponent(orderCode)}`;
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
+      showToast('Link pelacakan disalin ke clipboard', 'success');
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       // Clipboard unavailable in restricted iframe contexts
@@ -466,6 +469,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
       }
       setExistingReview(data.review);
       setReviewComment('');
+      showToast('Terima kasih! Ulasanmu berhasil dikirim', 'success');
     } catch {
       setReviewError('Jaringan terputus saat mengirim ulasan. Coba lagi.');
     } finally {
@@ -505,61 +509,46 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7F6] text-[#0A1410] flex flex-col">
-      {/* Responsive Top Header */}
-      <header className="sticky top-0 z-40 h-16 bg-white/80 backdrop-blur-md backdrop-saturate-150 border-b border-black/5">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Link
-              href="/"
-              aria-label="Kembali ke beranda Chescoffe"
-              className="w-9 h-9 rounded-xl bg-white border border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-center shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
-            </Link>
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#003D29]">
-                Lacak Pesanan Chescoffe
-              </p>
-              <h1 className="font-mono tabular-nums text-sm sm:text-base font-semibold text-[#0A1410] truncate">
-                {orderCode}
-              </h1>
-            </div>
-          </div>
+    <BuyerAppShell
+      mode="subpage"
+      title={orderCode}
+      subtitle="Lacak Pesanan"
+      backHref="/orders"
+      desktopWidth="wide"
+      bottomPaddingClass="pb-12"
+      rightAction={
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href={saveTrackingWaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex h-9 px-3.5 rounded-full bg-[#E6F2EE]/90 border border-[#003D29]/20 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors items-center gap-1.5"
+          >
+            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Simpan ke WA</span>
+          </a>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={saveTrackingWaUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex h-9 px-3.5 rounded-xl bg-[#E6F2EE] border border-[#003D29]/25 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors items-center gap-1.5"
-            >
-              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>Simpan ke WA</span>
-            </a>
-
-            <MotionButton
-              type="button"
-              onClick={handleCopyTrackingLink}
-              className="h-9 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.5} />
-                  <span>Link Tersalin</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Salin Link</span>
-                </>
-              )}
-            </MotionButton>
-          </div>
+          <MotionButton
+            type="button"
+            onClick={handleCopyTrackingLink}
+            className="h-9 px-3.5 rounded-full bg-white/85 border border-black/8 text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            {copiedLink ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={2} />
+                <span>Tersalin</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Salin Link</span>
+              </>
+            )}
+          </MotionButton>
         </div>
-      </header>
-
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      }
+    >
+      <div className="w-full">
         {loading ? (
           <TrackingPageSkeleton />
         ) : !order ? (
@@ -1135,75 +1124,68 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
               }`}
             >
               {order.fulfillment_type === 'pickup' ? (
-                <section className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-5 shadow-xs">
-                  <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#E5E7EB]">
-                    <div className="flex items-start gap-3">
-                      <div className="w-11 h-11 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
-                        <Store className="w-5 h-5" strokeWidth={1.5} />
+                <section className="space-y-4">
+                  {/* Glass-Forest Pick-Up Gate Card */}
+                  <div className="rounded-[26px] glass-forest text-white p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-full bg-white/15 border border-white/25 text-[#E6F2EE] flex items-center justify-center shrink-0">
+                          <Store className="w-5 h-5" strokeWidth={1.75} />
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#E6F2EE]/80">
+                            Ambil di Gerbang Cluster
+                          </p>
+                          <h2 className="mt-0.5 text-lg font-bold text-white">
+                            {pickupGate.name}
+                          </h2>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
-                          Ambil di Gerbang Cluster
-                        </p>
-                        <h2 className="mt-0.5 text-lg font-semibold text-[#0A1410]">
-                          {pickupGate.name}
-                        </h2>
-                      </div>
+                      <span className="font-mono tabular-nums text-xs font-bold px-3 py-1 rounded-full bg-white/15 border border-white/20 text-[#E6F2EE] shrink-0">
+                        Rp 0
+                      </span>
                     </div>
-                    <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] shrink-0">
-                      Ongkir Rp 0
-                    </span>
-                  </div>
 
-                  <div
-                    className={`rounded-xl border p-4 space-y-2 ${
-                      isPickupReady
-                        ? 'bg-[#E6F2EE] border-[#003D29]/30'
-                        : 'bg-[#F5F7F6] border-[#E5E7EB]'
-                    }`}
-                  >
-                    <p className="text-sm font-semibold text-[#0A1410]">
-                      {isPickupReady
-                        ? 'Pesananmu sudah siap diambil di Gerbang!'
-                        : isCompleted
-                          ? 'Pesanan sudah diserahkan di Gerbang Cluster.'
-                          : 'Barista sedang menyiapkan pesananmu.'}
-                    </p>
-                    <p className="text-xs text-[#4B5563] leading-relaxed">
-                      {isPickupReady
-                        ? 'Sesampainya di Gerbang Utama Cluster, tekan tombol di bawah untuk mengabari tim Chescoffe lewat WhatsApp.'
-                        : 'Kamu akan melihat status berubah menjadi "Siap Diambil" segera setelah minuman selesai diracik.'}
-                    </p>
-                  </div>
+                    <div className="rounded-2xl bg-white/10 border border-white/15 p-4 space-y-1.5">
+                      <p className="text-sm font-bold text-white">
+                        {isPickupReady
+                          ? 'Pesananmu sudah siap diambil di Gerbang!'
+                          : isCompleted
+                            ? 'Pesanan sudah diserahkan di Gerbang Cluster.'
+                            : 'Barista sedang menyiapkan pesananmu.'}
+                      </p>
+                      <p className="text-xs text-white/80 leading-relaxed">
+                        {isPickupReady
+                          ? 'Sesampainya di Gerbang Utama Cluster, tekan tombol di bawah untuk mengabari tim Chescoffe via WhatsApp.'
+                          : 'Status akan otomatis berubah menjadi "Siap Diambil" segera setelah minuman selesai diracik.'}
+                      </p>
+                    </div>
 
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <a
-                      href={pickupGateWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="pickup-im-at-gate-btn"
-                      className={`flex-1 h-12 px-4 rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2 ${
-                        isPickupReady
-                          ? 'bg-[#003D29] text-white hover:bg-[#002B1D]'
-                          : 'bg-[#E6F2EE] text-[#003D29] border border-[#003D29]/25 hover:bg-[#003D29] hover:text-white'
-                      }`}
-                    >
-                      <MessageCircle className="w-4 h-4" strokeWidth={1.5} />
-                      <span>Saya Sudah di Gerbang</span>
-                    </a>
-
-                    {pickupGateMapsUrl && (
+                    <div className="flex flex-col sm:flex-row gap-2.5">
                       <a
-                        href={pickupGateMapsUrl}
+                        href={pickupGateWaUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="h-12 px-4 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/45 transition-colors flex items-center justify-center gap-2"
+                        data-testid="pickup-im-at-gate-btn"
+                        className="flex-1 h-12 px-5 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] active:scale-[0.97] text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-xs"
                       >
-                        <MapPin className="w-4 h-4 text-[#003D29]" strokeWidth={1.5} />
-                        <span>Arah Google Maps</span>
-                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <MessageCircle className="w-4 h-4" strokeWidth={2} />
+                        <span>Saya Sudah di Gerbang</span>
                       </a>
-                    )}
+
+                      {pickupGateMapsUrl && (
+                        <a
+                          href={pickupGateMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-12 px-5 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white hover:bg-white/25 transition-colors flex items-center justify-center gap-2"
+                        >
+                          <MapPin className="w-4 h-4" strokeWidth={1.75} />
+                          <span>Google Maps</span>
+                          <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 </section>
               ) : (
@@ -1219,7 +1201,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
             </div>
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </BuyerAppShell>
   );
 }

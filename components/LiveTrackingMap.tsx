@@ -34,8 +34,8 @@ const LiveTrackingMapCanvas = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full h-[280px] lg:h-[460px] rounded-xl border border-[#E5E7EB] bg-[#F5F7F6] flex flex-col items-center justify-center gap-2 text-xs text-[#4B5563]">
-        <Bike className="w-5 h-5 text-[#003D29]" strokeWidth={1.5} />
+      <div className="w-full h-[300px] lg:h-[440px] rounded-[24px] border border-black/8 bg-[#EEF2EF] flex flex-col items-center justify-center gap-2 text-xs text-[#4B5563]">
+        <Bike className="w-5 h-5 text-[#003D29]" strokeWidth={1.75} />
         <span>Memuat peta posisi kurir...</span>
       </div>
     ),
@@ -162,74 +162,79 @@ export function LiveTrackingMap({
   );
 
   return (
-    <section
-      aria-labelledby="live-tracking-map-heading"
-      className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          {isLiveActive ? (
-            <span className="relative flex h-2.5 w-2.5 shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#003D29] opacity-60" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#003D29]" />
-            </span>
-          ) : isCompleted ? (
-            <CheckCircle2
-              className="w-4 h-4 text-[#003D29] shrink-0"
-              strokeWidth={1.5}
-            />
-          ) : (
-            <Clock
-              className="w-4 h-4 text-[#4B5563] shrink-0"
-              strokeWidth={1.5}
-            />
-          )}
-          <h2
-            id="live-tracking-map-heading"
-            className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]"
+    <section aria-labelledby="live-tracking-map-heading" className="space-y-4">
+      {/* Clean Mapbox light-v11 Map Container with Overlaid Floating Glass-Light ETA Pill */}
+      <div className="relative rounded-[26px] overflow-hidden border border-black/8 shadow-[0_14px_34px_rgba(0,61,41,0.1)] bg-white">
+        {/* Floating Apple Liquid Glass Safe Range ETA Pill on Top of Map */}
+        <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+          <div
+            data-testid="map-floating-eta-pill"
+            className="pointer-events-auto glass-light rounded-full px-3.5 py-2 flex items-center gap-2 max-w-full"
           >
-            {isLiveActive
-              ? 'Live Posisi Kurir'
-              : isCompleted
-                ? 'Pengantaran Selesai'
-                : 'Peta Rute Pengantaran'}
-          </h2>
+            {isLiveActive ? (
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#003D29]" />
+              </span>
+            ) : isCompleted ? (
+              <CheckCircle2
+                className="w-4 h-4 text-[#003D29] shrink-0"
+                strokeWidth={2}
+              />
+            ) : (
+              <Clock
+                className="w-3.5 h-3.5 text-[#003D29] shrink-0"
+                strokeWidth={2}
+              />
+            )}
+            <span
+              id="live-tracking-map-heading"
+              className="text-xs font-bold text-[#0A1410] font-mono tabular-nums truncate"
+            >
+              {isCompleted ? 'Pesanan Sampai' : safeEta.label}
+            </span>
+          </div>
+
+          <div className="pointer-events-auto glass-light rounded-full px-3 py-2 hidden sm:inline-flex items-center gap-1.5 font-mono tabular-nums text-[11px] font-semibold text-[#003D29] shrink-0">
+            {isLiveActive ? (
+              <>
+                <Radio className="w-3.5 h-3.5" strokeWidth={2} />
+                <span>
+                  {effectiveCourierState
+                    ? formatShortClock(effectiveCourierState.updatedAt)
+                    : 'GPS Aktif'}
+                </span>
+              </>
+            ) : isCompleted ? (
+              <span>Selesai</span>
+            ) : (
+              <span>{formatDistanceKm(remainingKm)}</span>
+            )}
+          </div>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[11px] text-[#4B5563]">
-          {isLiveActive ? (
-            <>
-              <Radio className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.5} />
-              <span>
-                {effectiveCourierState
-                  ? formatShortClock(effectiveCourierState.updatedAt)
-                  : 'Menunggu GPS'}
-              </span>
-            </>
-          ) : isCompleted ? (
-            <span className="text-[#003D29] font-sans font-medium">
-              GPS Nonaktif
-            </span>
-          ) : (
-            <span className="font-sans">Menunggu Kurir</span>
-          )}
-        </span>
+        <LiveTrackingMapCanvas
+          customerCoords={customerCoords}
+          courierCoords={effectiveCourierState?.coords ?? null}
+          showCourierMarker={isLiveActive}
+        />
       </div>
 
+      {/* Stale GPS Fallback Warning */}
       {isSignalStale && (
         <div
           role="status"
           data-testid="stale-gps-banner"
-          className="rounded-xl bg-amber-50 border border-[#B45309]/30 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          className="rounded-[20px] bg-amber-50 border border-[#B45309]/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
         >
           <div className="flex items-start gap-2 text-xs text-[#92400E]">
             <AlertTriangle
               className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5"
-              strokeWidth={1.5}
+              strokeWidth={1.75}
             />
             <span>
               Sinyal kurir sedang lemah (terakhir update{' '}
-              <span className="font-mono tabular-nums font-semibold">
+              <span className="font-mono tabular-nums font-bold">
                 {staleMinutes} menit
               </span>{' '}
               lalu).
@@ -239,58 +244,59 @@ export function LiveTrackingMap({
             href={courierChatWaUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="h-8 px-3 rounded-lg bg-[#B45309] text-white text-[11px] font-semibold hover:bg-[#92400E] transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
+            className="h-9 px-3.5 rounded-full bg-[#B45309] text-white text-xs font-semibold hover:bg-[#92400E] transition-colors inline-flex items-center justify-center gap-1.5 shrink-0"
           >
-            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>Chat WA Kurir</span>
+            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Chat Kurir</span>
           </a>
         </div>
       )}
 
-      <LiveTrackingMapCanvas
-        customerCoords={customerCoords}
-        courierCoords={effectiveCourierState?.coords ?? null}
-        showCourierMarker={isLiveActive}
-      />
-
-      <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] px-4 py-3.5 flex items-center justify-between gap-3">
-        <div className="space-y-0.5 min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] text-[#4B5563]">
-            <Navigation className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.5} />
-            <span>
-              {isCompleted
-                ? 'Status Pengantaran'
-                : 'Estimasi Jarak Tersisa (Haversine)'}
-            </span>
+      {/* Ombe-Style Glass-Forest Courier Card with 1-Click WA Button */}
+      <div
+        data-testid="glass-forest-courier-card"
+        className="rounded-[24px] glass-forest text-white p-4 sm:p-5 flex items-center justify-between gap-3.5"
+      >
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-12 h-12 rounded-full bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+            <Bike className="w-5 h-5 text-[#E6F2EE]" strokeWidth={1.85} />
           </div>
-          {isCompleted ? (
-            <p className="text-sm font-semibold text-[#003D29]">
-              Pesanan telah sampai di tujuan
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]/75">
+              {isLiveActive
+                ? 'Kurir Menuju Lokasimu'
+                : isCompleted
+                  ? 'Pengantaran Selesai'
+                  : 'Kurir Internal Chescoffe'}
             </p>
-          ) : (
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono tabular-nums text-sm font-semibold text-[#0A1410]">
-                {formatDistanceKm(remainingKm)}
-              </span>
-              <span className="text-[11px] text-[#4B5563]">
-                {effectiveCourierState
-                  ? 'dari posisi kurir'
-                  : 'dari outlet Sukamulya'}
-              </span>
-            </div>
-          )}
+            <p className="text-[15px] font-bold text-white truncate">
+              {isCompleted
+                ? 'Pesanan telah diserahkan'
+                : isLiveActive
+                  ? 'Kurir Chescoffe · Live GPS'
+                  : 'Menunggu pesanan siap diantar'}
+            </p>
+            {!isCompleted && (
+              <p className="mt-0.5 text-xs text-white/80 inline-flex items-center gap-1.5 font-mono tabular-nums">
+                <Navigation className="w-3 h-3 text-emerald-300" strokeWidth={2} />
+                <span>{formatDistanceKm(remainingKm)}</span>
+                <span className="font-sans text-white/60">·</span>
+                <span>{safeEta.shortLabel}</span>
+              </p>
+            )}
+          </div>
         </div>
 
-        {!isCompleted && (
-          <div className="text-right shrink-0">
-            <p className="text-[11px] text-[#4B5563]">
-              {isLiveActive ? 'Estimasi Sampai' : 'Estimasi Total'}
-            </p>
-            <p className="font-mono tabular-nums text-sm font-semibold text-[#003D29]">
-              {safeEta.shortLabel}
-            </p>
-          </div>
-        )}
+        <a
+          href={courierChatWaUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Hubungi kurir via WhatsApp"
+          className="h-10 px-4 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] active:scale-[0.96] text-xs font-bold transition-all inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+        >
+          <MessageCircle className="w-3.5 h-3.5" strokeWidth={2} />
+          <span>Chat WA</span>
+        </a>
       </div>
     </section>
   );

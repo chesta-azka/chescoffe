@@ -15,6 +15,10 @@ import {
   normalizeLoyaltyProfile,
 } from '@/lib/loyalty';
 import { sanitizeTextInput } from '@/lib/security';
+import {
+  sanitizeAddressDetail,
+  type AddressDetail,
+} from '@/lib/address';
 import { isSafeProfilePhotoUrl } from '@/lib/avatar';
 import type { UserLoyaltyProfile } from '@/types';
 
@@ -105,6 +109,9 @@ export interface ProfileUpdateInput {
   phone: string;
   address: string;
   landmark: string;
+  addressDetail?: AddressDetail;
+  savedLat?: number | null;
+  savedLng?: number | null;
   photoURL?: string | null;
 }
 
@@ -116,6 +123,23 @@ export async function updateUserProfileInFirestore(
   const cleanPhone = input.phone.trim().slice(0, 24);
   const cleanAddress = sanitizeTextInput(input.address, 240);
   const cleanLandmark = sanitizeTextInput(input.landmark, 180);
+  const cleanDetail = input.addressDetail
+    ? sanitizeAddressDetail(input.addressDetail)
+    : undefined;
+  const safeLat =
+    typeof input.savedLat === 'number' &&
+    Number.isFinite(input.savedLat) &&
+    input.savedLat >= -90 &&
+    input.savedLat <= 90
+      ? input.savedLat
+      : null;
+  const safeLng =
+    typeof input.savedLng === 'number' &&
+    Number.isFinite(input.savedLng) &&
+    input.savedLng >= -180 &&
+    input.savedLng <= 180
+      ? input.savedLng
+      : null;
   const safePhoto = isSafeProfilePhotoUrl(input.photoURL)
     ? input.photoURL.trim()
     : null;
@@ -146,6 +170,15 @@ export async function updateUserProfileInFirestore(
       landmark: cleanLandmark,
       emailVerified: verified,
     };
+    if (cleanDetail) {
+      updatePayload.addressDetail = cleanDetail;
+    }
+    if (input.savedLat !== undefined) {
+      updatePayload.savedLat = safeLat;
+    }
+    if (input.savedLng !== undefined) {
+      updatePayload.savedLng = safeLng;
+    }
     if (input.photoURL !== undefined) {
       updatePayload.photoURL = safePhoto;
     }
@@ -158,6 +191,9 @@ export async function updateUserProfileInFirestore(
     phone: cleanPhone,
     address: cleanAddress,
     landmark: cleanLandmark,
+    addressDetail: cleanDetail ?? existingProfile.addressDetail,
+    savedLat: input.savedLat !== undefined ? safeLat : existingProfile.savedLat,
+    savedLng: input.savedLng !== undefined ? safeLng : existingProfile.savedLng,
     photoURL: input.photoURL !== undefined ? safePhoto : existingProfile.photoURL,
     emailVerified: verified,
   };

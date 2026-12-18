@@ -201,6 +201,7 @@ service cloud.firestore {
           'separate_ice',
           'delivery_address',
           'delivery_landmark',
+          'address_detail',
           'delivery_lat',
           'delivery_lng',
           'distance_km',
@@ -250,6 +251,7 @@ service cloud.firestore {
         (!('separate_ice' in data) || data.separate_ice is bool) &&
         data.delivery_address is string && data.delivery_address.size() <= 240 &&
         (!('delivery_landmark' in data) || (data.delivery_landmark is string && data.delivery_landmark.size() <= 180)) &&
+        (!('address_detail' in data) || data.address_detail == null || data.address_detail is map) &&
         data.item_count is number && data.item_count >= 1 && data.item_count <= 99 &&
         data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 50000000 &&
         data.member_discount_rate is number && data.member_discount_rate >= 0 && data.member_discount_rate <= 0.5 &&
@@ -399,6 +401,9 @@ service cloud.firestore {
           'phone',
           'address',
           'landmark',
+          'addressDetail',
+          'savedLat',
+          'savedLng',
           'photoURL',
           'emailVerified',
           'isBlacklisted',
@@ -413,6 +418,9 @@ service cloud.firestore {
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
         (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
         (!('landmark' in data) || (data.landmark is string && data.landmark.size() <= 180)) &&
+        (!('addressDetail' in data) || data.addressDetail == null || data.addressDetail is map) &&
+        (!('savedLat' in data) || data.savedLat == null || (data.savedLat is number && data.savedLat >= -90 && data.savedLat <= 90)) &&
+        (!('savedLng' in data) || data.savedLng == null || (data.savedLng is number && data.savedLng >= -180 && data.savedLng <= 180)) &&
         (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 260000)) &&
         (!('emailVerified' in data) || data.emailVerified is bool) &&
         (!('isBlacklisted' in data) || data.isBlacklisted is bool) &&
@@ -447,6 +455,9 @@ service cloud.firestore {
               'phone',
               'address',
               'landmark',
+              'addressDetail',
+              'savedLat',
+              'savedLng',
               'photoURL',
               'emailVerified',
               'updatedAt'

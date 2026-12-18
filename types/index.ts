@@ -220,6 +220,9 @@ export interface UserLoyaltyProfile {
   phone?: string;
   address?: string;
   landmark?: string;
+  addressDetail?: import('@/lib/address').AddressDetail;
+  savedLat?: number | null;
+  savedLng?: number | null;
   photoURL?: string | null;
   emailVerified?: boolean;
   createdAt?: string | null;

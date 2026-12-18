@@ -112,10 +112,10 @@ export function PromoBannerCarousel({
         onMouseLeave={() => setIsPaused(false)}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`relative overflow-hidden rounded-3xl bg-[#003D29] border border-black/10 shadow-[0_14px_34px_rgba(0,61,41,0.14)] ${
+        className={`relative overflow-hidden rounded-[26px] bg-[#003D29] border border-white/20 shadow-[0_16px_36px_rgba(0,61,41,0.16)] ${
           isHero
-            ? 'aspect-[4/3] sm:aspect-[16/9] lg:aspect-[21/9] min-h-[260px] sm:min-h-[300px] lg:max-h-[380px] w-full'
-            : 'min-h-[200px] sm:min-h-[220px] w-full'
+            ? 'aspect-[4/3] sm:aspect-[16/9] min-h-[245px] sm:min-h-[280px] max-h-[340px] w-full'
+            : 'min-h-[190px] sm:min-h-[210px] w-full'
         }`}
       >
         <AnimatePresence mode="popLayout" initial={false}>
@@ -137,7 +137,7 @@ export function PromoBannerCarousel({
                   priority={safeIndex === 0}
                   fetchPriority={safeIndex === 0 ? 'high' : 'auto'}
                   loading={safeIndex === 0 ? undefined : 'lazy'}
-                  sizes="(max-width: 768px) 100vw, 1280px"
+                  sizes="(max-width: 768px) 100vw, 720px"
                   referrerPolicy="no-referrer"
                   onError={() =>
                     setFailedImages((prev) => ({
@@ -154,18 +154,18 @@ export function PromoBannerCarousel({
               )}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/15 to-black/20"
+                className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-black/20"
               />
             </div>
 
             {/* Top bar: Promo badge + crisp dots */}
-            <div className="relative z-10 flex items-center justify-between px-4 pt-4 sm:px-6 sm:pt-5">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#003D29]/85 border border-white/25 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]">
+            <div className="relative z-10 flex items-center justify-between px-4 pt-4 sm:px-5 sm:pt-4">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#003D29]/85 backdrop-blur-md border border-white/25 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]">
                 {activeSlide.badge}
               </span>
 
               {totalSlides > 1 && (
-                <div className="flex items-center gap-1.5 bg-black/30 px-2.5 py-1.5 rounded-full border border-white/15">
+                <div className="flex items-center gap-1.5 bg-black/30 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-white/15">
                   {banners.map((slide, idx) => {
                     const isSelected = idx === safeIndex;
                     return (
@@ -187,29 +187,29 @@ export function PromoBannerCarousel({
               )}
             </div>
 
-            {/* Bottom Apple Glass Overlay Bar (Hard-Selling Headline + Bold CTA) */}
-            <div className="relative z-10 mt-auto bg-black/35 backdrop-blur-md backdrop-saturate-150 border-t border-white/20 px-4 py-3.5 sm:px-6 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0 max-w-2xl">
+            {/* Bottom Apple Liquid Glass Overlay Bar */}
+            <div className="relative z-10 mt-auto bg-black/38 backdrop-blur-xl backdrop-saturate-150 border-t border-white/20 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
                 {isHero ? (
-                  <h1 className="text-lg sm:text-2xl lg:text-[26px] font-semibold tracking-[-0.025em] leading-snug text-white [text-wrap:balance]">
+                  <h1 className="text-lg sm:text-xl font-bold tracking-[-0.025em] leading-snug text-white [text-wrap:balance]">
                     {activeSlide.title}
                   </h1>
                 ) : (
-                  <h2 className="text-base sm:text-xl font-semibold tracking-[-0.025em] leading-snug text-white [text-wrap:balance]">
+                  <h2 className="text-base sm:text-lg font-bold tracking-[-0.025em] leading-snug text-white [text-wrap:balance]">
                     {activeSlide.title}
                   </h2>
                 )}
-                <p className="mt-0.5 text-xs sm:text-sm text-white/85 line-clamp-1 sm:line-clamp-2">
+                <p className="mt-0.5 text-xs text-white/85 line-clamp-1 sm:line-clamp-2">
                   {activeSlide.subtitle}
                 </p>
               </div>
 
               <Link
                 href={activeSlide.ctaHref}
-                className="h-10 sm:h-11 px-4 sm:px-5 rounded-xl bg-white text-[#003D29] text-xs sm:text-sm font-semibold hover:bg-[#E6F2EE] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+                className="h-10 px-4 rounded-full bg-white text-[#003D29] text-xs font-bold hover:bg-[#E6F2EE] active:scale-[0.97] transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
               >
                 <span>{activeSlide.ctaLabel}</span>
-                <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
               </Link>
             </div>
           </motion.div>

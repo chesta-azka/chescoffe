@@ -68,10 +68,10 @@ import {
   buildOrderItemSummaryText,
   saveOrderHistoryEntry,
 } from '@/lib/order-history';
-import { Navbar } from '@/components/Navbar';
+import { useUI } from '@/context/UIContext';
+import { EMPTY_ADDRESS_DETAIL } from '@/lib/address';
+import { BuyerAppShell } from '@/components/BuyerAppShell';
 import { Footer } from '@/components/Footer';
-import { CartDrawer } from '@/components/CartDrawer';
-import { TrackOrderModal } from '@/components/TrackOrderModal';
 import { MotionButton, MotionLink } from '@/components/ui/MotionButton';
 import { SkeletonBlock } from '@/components/ui/SkeletonShimmer';
 import {
@@ -155,11 +155,14 @@ export function CheckoutClient() {
     clearCart,
   } = useCart();
 
+  const { showToast } = useUI();
+
   const [addressState, setAddressState] = useState<AddressPickerState>({
     name: '',
     phone: '',
     address: '',
     landmark: '',
+    addressDetail: { ...EMPTY_ADDRESS_DETAIL },
     coords: INITIAL_DELIVERY_COORDS,
     route: null,
     shipping: null,
@@ -408,6 +411,8 @@ export function CheckoutClient() {
         const data = (await res.json()) as {
           valid?: boolean;
           code?: string;
+          voucher?: { code?: string };
+          discountAmount?: number;
           productDiscount?: number;
           shippingDiscount?: number;
           totalDiscount?: number;
@@ -415,13 +420,16 @@ export function CheckoutClient() {
           error?: string;
         };
         if (cancelled) return;
-        if (res.ok && data.valid && data.code) {
+        const resolvedCode = data.code ?? data.voucher?.code;
+        if (res.ok && data.valid && resolvedCode) {
           setAppliedVoucher({
-            code: data.code,
+            code: resolvedCode,
             productDiscount: Number(data.productDiscount ?? 0),
             shippingDiscount: Number(data.shippingDiscount ?? 0),
-            totalDiscount: Number(data.totalDiscount ?? 0),
-            label: data.label ?? `Voucher ${data.code}`,
+            totalDiscount: Number(
+              data.totalDiscount ?? data.discountAmount ?? 0
+            ),
+            label: data.label ?? `Voucher ${resolvedCode}`,
           });
           setVoucherError(null);
         } else {
@@ -510,28 +518,35 @@ export function CheckoutClient() {
       const data = (await res.json()) as {
         valid?: boolean;
         code?: string;
+        voucher?: { code?: string };
+        discountAmount?: number;
         productDiscount?: number;
         shippingDiscount?: number;
         totalDiscount?: number;
         label?: string;
         error?: string;
       };
-      if (!res.ok || !data.valid || !data.code) {
+      const resolvedCode = data.code ?? data.voucher?.code;
+      if (!res.ok || !data.valid || !resolvedCode) {
         setAppliedVoucher(null);
-        setVoucherError(data.error || 'Kode voucher tidak dapat digunakan.');
+        const errText = data.error || 'Kode voucher tidak dapat digunakan.';
+        setVoucherError(errText);
+        showToast(errText, 'error');
         return;
       }
       setAppliedVoucher({
-        code: data.code,
+        code: resolvedCode,
         productDiscount: Number(data.productDiscount ?? 0),
         shippingDiscount: Number(data.shippingDiscount ?? 0),
-        totalDiscount: Number(data.totalDiscount ?? 0),
-        label: data.label ?? `Voucher ${data.code}`,
+        totalDiscount: Number(data.totalDiscount ?? data.discountAmount ?? 0),
+        label: data.label ?? `Voucher ${resolvedCode}`,
       });
-      setVoucherInput(data.code);
+      setVoucherInput(resolvedCode);
       setVoucherError(null);
+      showToast(`Voucher ${resolvedCode} berhasil dipakai!`, 'success');
     } catch {
       setVoucherError('Gagal memeriksa kode voucher. Coba lagi.');
+      showToast('Gagal memeriksa kode voucher.', 'error');
     } finally {
       setVoucherLoading(false);
     }
@@ -541,6 +556,7 @@ export function CheckoutClient() {
     setAppliedVoucher(null);
     setVoucherError(null);
     setVoucherInput('');
+    showToast('Voucher dihapus', 'info');
   };
 
   // Auto-poll RBPay / Firestore every 4 seconds after QRIS invoice is shown
@@ -603,6 +619,12 @@ export function CheckoutClient() {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
+      showToast(
+        field === 'amount'
+          ? 'Nominal persis disalin ke clipboard'
+          : 'Kode pesanan disalin',
+        'success'
+      );
       window.setTimeout(() => setCopiedField(null), 2200);
     } catch {
       // Clipboard API unavailable
@@ -723,6 +745,10 @@ export function CheckoutClient() {
               fulfillmentType === 'pickup'
                 ? 'Ambil di Gerbang Cluster'
                 : trimmedLandmark,
+            address_detail_structured:
+              fulfillmentType === 'delivery'
+                ? addressState.addressDetail
+                : undefined,
           },
           location: {
             lat:
@@ -808,16 +834,29 @@ export function CheckoutClient() {
       ? checkoutResult.payment.total_amount
       : (checkoutResult?.pricing.grand_total ?? 0);
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7F6] text-[#0A1410]">
-      <Navbar
-        isOpen={storeSettings.is_open}
-        openHour={storeSettings.open_hour}
-        closeHour={storeSettings.close_hour}
-      />
+  const savedCoords =
+    typeof userProfile?.savedLat === 'number' &&
+    typeof userProfile?.savedLng === 'number'
+      ? { lat: userProfile.savedLat, lng: userProfile.savedLng }
+      : null;
 
+  return (
+    <BuyerAppShell
+      mode="subpage"
+      title={checkoutResult ? 'Pembayaran QRIS' : 'Checkout Pesanan'}
+      subtitle="Chescoffe"
+      backHref={checkoutResult ? '/orders' : '/menu'}
+      desktopWidth="wide"
+      bottomPaddingClass="pb-28 lg:pb-12"
+      rightAction={
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-[#003D29] bg-[#E6F2EE]/90 border border-[#003D29]/15 px-3 py-1.5 rounded-full">
+          <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+          <span>Ongkir &amp; Harga Terverifikasi</span>
+        </span>
+      }
+    >
       {checkoutResult && checkoutResult.payment ? (
-        <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
+        <div className="max-w-4xl mx-auto py-2 sm:py-4">
           <div className="mb-6">
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#003D29]">
               Tagihan QRIS Siap Dibayar
@@ -1110,9 +1149,9 @@ export function CheckoutClient() {
               </div>
             </section>
           </div>
-        </main>
+        </div>
       ) : !isHydrated ? (
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
+        <div className="py-2">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <div className="lg:col-span-7 space-y-6">
               <SkeletonBlock className="h-64 rounded-2xl border border-[#E5E7EB]" />
@@ -1122,10 +1161,10 @@ export function CheckoutClient() {
               <SkeletonBlock className="h-96 rounded-2xl border border-[#E5E7EB]" />
             </div>
           </div>
-        </main>
+        </div>
       ) : items.length === 0 ? (
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-16 flex items-center justify-center">
-          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center shadow-xs">
+        <div className="py-10 flex items-center justify-center">
+          <div className="w-full max-w-md glass-card-list rounded-[24px] p-8 text-center">
             <div className="w-12 h-12 rounded-2xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center mx-auto">
               <ShoppingBag className="w-5 h-5" strokeWidth={1.5} />
             </div>
@@ -1138,34 +1177,29 @@ export function CheckoutClient() {
             </p>
             <MotionLink
               href="/menu"
-              className="mt-6 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors"
+              className="mt-6 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors"
             >
               <span>Jelajahi Menu Chescoffe</span>
               <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
             </MotionLink>
           </div>
-        </main>
+        </div>
       ) : (
         <form
           onSubmit={handleSubmit}
           noValidate
           className="flex-1 flex flex-col"
         >
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 pb-28 lg:pb-12">
-            {/* Breadcrumb & Page Heading */}
-            <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div>
-                <Link
-                  href="/menu"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#003D29] transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Kembali ke Menu</span>
-                </Link>
-                <h1 className="mt-2 text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[#0A1410]">
-                  Checkout Pesanan
-                </h1>
-              </div>
+          <div className="w-full">
+            {/* Compact Heading Note */}
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <Link
+                href="/menu"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#003D29] transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>Tambah menu lain</span>
+              </Link>
 
               <div className="flex items-center gap-2 text-xs text-[#4B5563]">
                 <ShieldCheck
@@ -1263,6 +1297,8 @@ export function CheckoutClient() {
                   defaultPhone={userProfile?.phone ?? ''}
                   defaultAddress={userProfile?.address ?? ''}
                   defaultLandmark={userProfile?.landmark ?? ''}
+                  defaultAddressDetail={userProfile?.addressDetail}
+                  defaultCoords={savedCoords}
                   errors={formErrors}
                   onClearError={handleClearFieldError}
                   onChange={handleAddressChange}
@@ -2028,16 +2064,16 @@ export function CheckoutClient() {
                 </section>
               </aside>
             </div>
-          </main>
+          </div>
 
-          {/* Mobile Sticky Bottom Pay Bar */}
-          <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/85 backdrop-blur-md border-t border-black/5 px-4 py-3 pb-safe">
+          {/* Mobile Sticky Bottom Pay Bar (Apple Liquid Glass) */}
+          <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-light border-b-0 border-x-0 rounded-none px-4 py-3 pb-safe">
             <div className="max-w-lg mx-auto">
               <MotionButton
                 type="submit"
                 disableHoverScale
                 disabled={!canPay}
-                className="w-full h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full h-12 rounded-full bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shadow-[0_10px_24px_rgba(0,61,41,0.28)]"
               >
                 {isSubmitting ? (
                   <>
@@ -2069,12 +2105,9 @@ export function CheckoutClient() {
         </form>
       )}
 
-      <div className="hidden lg:block">
+      <div className="hidden lg:block pt-8">
         <Footer storeSettings={storeSettings} />
       </div>
-
-      <CartDrawer />
-      <TrackOrderModal />
-    </div>
+    </BuyerAppShell>
   );
 }

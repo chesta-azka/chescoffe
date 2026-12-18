@@ -131,12 +131,32 @@ export const hasFirebaseServiceAccount = credentialActive;
 
 export const adminAuth: Auth | null = adminApp ? getAuth(adminApp) : null;
 
-export const adminDb: Firestore | null =
-  adminApp && hasFirebaseServiceAccount
-    ? adminFirestoreDatabaseId && adminFirestoreDatabaseId !== '(default)'
+const globalForFirebaseAdmin = globalThis as unknown as {
+  __chescoffeFirestoreSettingsApplied?: boolean;
+};
+
+function createAdminFirestore(): Firestore | null {
+  if (!adminApp || !hasFirebaseServiceAccount) {
+    return null;
+  }
+  const dbInstance =
+    adminFirestoreDatabaseId && adminFirestoreDatabaseId !== '(default)'
       ? getFirestore(adminApp, adminFirestoreDatabaseId)
-      : getFirestore(adminApp)
-    : null;
+      : getFirestore(adminApp);
+
+  if (!globalForFirebaseAdmin.__chescoffeFirestoreSettingsApplied) {
+    try {
+      dbInstance.settings({ ignoreUndefinedProperties: true });
+    } catch {
+      // Ignore if Firestore was already initialized in a warm lambda
+    }
+    globalForFirebaseAdmin.__chescoffeFirestoreSettingsApplied = true;
+  }
+
+  return dbInstance;
+}
+
+export const adminDb: Firestore | null = createAdminFirestore();
 
 export const adminRtdb: Database | null =
   adminApp && hasFirebaseServiceAccount && databaseURL

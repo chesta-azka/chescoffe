@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
+import { useUI } from '@/context/UIContext';
 import { useStoreCatalog } from '@/hooks/useStoreCatalog';
 import {
   CATALOG_CATEGORIES,
@@ -24,49 +25,79 @@ import {
   saveFulfillmentPreference,
   type FulfillmentMode,
 } from '@/lib/eta';
-import { getDefaultVariantForProduct } from '@/lib/product-variants';
+import {
+  getDefaultVariantForProduct,
+  VARIANT_META,
+} from '@/lib/product-variants';
 import {
   POPOVER_TRANSITION,
   STAGGER_CONTAINER_VARIANTS,
   STAGGER_ITEM_VARIANTS,
 } from '@/lib/motion';
-import { Navbar } from '@/components/Navbar';
+import { BuyerAppShell } from '@/components/BuyerAppShell';
 import { Footer } from '@/components/Footer';
 import { ProductCard } from '@/components/ProductCard';
 import { MenuGridSkeleton } from '@/components/ProductSkeleton';
 import { ProductCustomizeSheet } from '@/components/ProductCustomizeSheet';
-import { CartDrawer } from '@/components/CartDrawer';
-import { TrackOrderModal } from '@/components/TrackOrderModal';
 import { ReviewsShowcase } from '@/components/ReviewsShowcase';
-import { PromoBannerCarousel } from '@/components/PromoBannerCarousel';
 import { CatalogRatingBadge } from '@/components/CatalogRatingBadge';
 import { MotionButton } from '@/components/ui/MotionButton';
-import type { Product } from '@/types';
+import type { Product, ProductVariantId } from '@/types';
 
-function hasOneLiterOption(product: Product): boolean {
-  if (product.category === 'Literan') return true;
-  if (!Array.isArray(product.variants)) return false;
+type SizeFilterParam = '' | 'cup' | '250ml' | '1liter';
+
+function normalizeSizeParam(raw: string | null): SizeFilterParam {
+  const cleaned = (raw || '').trim().toLowerCase();
+  if (cleaned === 'cup' || cleaned === '250ml' || cleaned === '1liter') {
+    return cleaned;
+  }
+  return '';
+}
+
+function hasVariantOption(
+  product: Product,
+  size: Exclude<SizeFilterParam, ''>
+): boolean {
+  if (size === '1liter' && product.category === 'Literan') return true;
+  if (!Array.isArray(product.variants) || product.variants.length === 0) {
+    return size === 'cup';
+  }
   return product.variants.some(
-    (v) => v.id === '1liter' && v.isAvailable && v.stock > 0
+    (v) => v.id === size && v.isAvailable && v.stock > 0
   );
 }
+
+const SIZE_FILTER_OPTIONS: Array<{ id: SizeFilterParam; label: string }> = [
+  { id: '', label: 'Semua Ukuran' },
+  { id: 'cup', label: 'Cup' },
+  { id: '250ml', label: '250ml' },
+  { id: '1liter', label: '1 Liter' },
+];
 
 export function MenuCatalogClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const sizeParam = (searchParams.get('size') || '').trim().toLowerCase();
-  const isOneLiterFilterActive = sizeParam === '1liter';
+  const sizeParam = normalizeSizeParam(searchParams.get('size'));
+  const queryParam = (searchParams.get('q') || '').trim();
 
   const { products, storeSettings, isLoading } = useStoreCatalog();
   const { addItem } = useCart();
+  const { showToast } = useUI();
 
   const [selectedCategory, setSelectedCategory] =
     useState<CatalogCategoryFilter>('Semua');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(queryParam);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [preferredMode, setPreferredMode] = useState<FulfillmentMode | null>(
     null
   );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearchQuery(queryParam);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [queryParam]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -78,27 +109,40 @@ export function MenuCatalogClient() {
   const handleToggleFulfillmentMode = (nextMode: FulfillmentMode) => {
     saveFulfillmentPreference(nextMode);
     setPreferredMode(nextMode);
+    showToast(
+      nextMode === 'pickup'
+        ? 'Mode Pick-Up di Gerbang Cluster aktif'
+        : 'Mode Antar ke Alamat aktif',
+      'info'
+    );
   };
 
-  const handleClearSizeFilter = () => {
-    router.replace('/menu', { scroll: false });
-  };
-
-  const handleToggleOneLiterFilter = () => {
-    if (isOneLiterFilterActive) {
-      router.replace('/menu', { scroll: false });
-    } else {
-      router.replace('/menu?size=1liter', { scroll: false });
-    }
+  const handleSelectSizeFilter = (nextSize: SizeFilterParam) => {
+    const params = new URLSearchParams();
+    if (nextSize) params.set('size', nextSize);
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    const qs = params.toString();
+    router.replace(qs ? `/menu?${qs}` : '/menu', { scroll: false });
   };
 
   const handleInstantAddProduct = useCallback(
     (product: Product) => {
-      if (!storeSettings.is_open || !product.is_available) return;
-      const preferredVariant = isOneLiterFilterActive
-        ? product.variants?.find(
-            (v) => v.id === '1liter' && v.isAvailable && v.stock > 0
-          ) ?? getDefaultVariantForProduct(product)
+      if (!storeSettings.is_open) {
+        showToast('Kedai sedang tutup sementara', 'info');
+        return;
+      }
+      if (!product.is_available) {
+        showToast('Stok menu ini sedang habis', 'info');
+        return;
+      }
+
+      const preferredVariant = sizeParam
+        ? (product.variants?.find(
+            (v) =>
+              v.id === (sizeParam as ProductVariantId) &&
+              v.isAvailable &&
+              v.stock > 0
+          ) ?? getDefaultVariantForProduct(product))
         : getDefaultVariantForProduct(product);
 
       addItem({
@@ -111,253 +155,265 @@ export function MenuCatalogClient() {
         note: '',
         quantity: 1,
       });
+
+      const variantLabel = preferredVariant?.id
+        ? VARIANT_META[preferredVariant.id]?.shortLabel
+        : '';
+      showToast(
+        `${product.name}${variantLabel ? ` (${variantLabel})` : ''} masuk keranjang`,
+        'success'
+      );
     },
-    [addItem, isOneLiterFilterActive, storeSettings.is_open]
+    [addItem, showToast, sizeParam, storeSettings.is_open]
   );
 
   const filteredProducts = useMemo(() => {
     const base = filterCatalogProducts(products, selectedCategory, searchQuery);
-    if (!isOneLiterFilterActive) return base;
-    return base.filter(hasOneLiterOption);
-  }, [products, selectedCategory, searchQuery, isOneLiterFilterActive]);
+    if (!sizeParam) return base;
+    return base.filter((p) => hasVariantOption(p, sizeParam));
+  }, [products, selectedCategory, searchQuery, sizeParam]);
+
+  const pageTitle =
+    sizeParam === '1liter'
+      ? 'Paket 1 Liter'
+      : sizeParam === '250ml'
+        ? 'Botol 250ml'
+        : sizeParam === 'cup'
+          ? 'Menu Cup'
+          : 'Menu Chescoffe';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7F6] text-[#0A1410] pb-32 md:pb-0">
-      <Navbar
-        isOpen={storeSettings.is_open}
-        openHour={storeSettings.open_hour}
-        closeHour={storeSettings.close_hour}
-      />
-
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-8">
-        <div className="mb-7">
-          <PromoBannerCarousel variant="compact" showTrustStrip={false} />
-        </div>
-
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[#003D29]">
-                Katalog Lengkap
-              </p>
-              <CatalogRatingBadge />
-            </div>
-            <h1 className="mt-1.5 text-2xl sm:text-4xl font-semibold tracking-[-0.025em] text-[#0A1410]">
-              {isOneLiterFilterActive ? 'Paket Hemat 1 Liter' : 'Menu Chescoffe'}
-            </h1>
-            <p className="mt-2 text-xs sm:text-base text-[#4B5563] leading-relaxed">
-              {isOneLiterFilterActive
-                ? 'Menampilkan semua menu yang tersedia dalam kemasan botol segel 1 Liter (= 5 gelas, lebih hemat!).'
-                : 'Setiap gelas diracik sesuai pesanan. Ketuk + untuk tambah instan atau klik kartu untuk atur ukuran & gula.'}
-            </p>
-          </div>
-
-          {/* Order Mode Quick Indicator / Switcher */}
-          {preferredMode && (
-            <div className="inline-flex items-center p-1 rounded-xl bg-white border border-black/5 shadow-[0_2px_10px_rgba(0,61,41,0.04)] self-start sm:self-auto shrink-0">
-              <button
-                type="button"
-                onClick={() => handleToggleFulfillmentMode('delivery')}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  preferredMode === 'delivery'
-                    ? 'bg-[#003D29] text-white'
-                    : 'text-[#4B5563] hover:text-[#003D29]'
-                }`}
-              >
-                <Bike className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Antar</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleFulfillmentMode('pickup')}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  preferredMode === 'pickup'
-                    ? 'bg-[#003D29] text-white'
-                    : 'text-[#4B5563] hover:text-[#003D29]'
-                }`}
-              >
-                <ShoppingBag className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Ambil di Gerbang</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {!storeSettings.is_open && (
-          <div className="mt-5 p-4 rounded-2xl bg-white border border-[#B91C1C]/30 flex items-start gap-3">
-            <AlertCircle
-              className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5"
-              strokeWidth={1.5}
-            />
-            <p className="text-xs sm:text-sm text-[#0A1410] leading-relaxed">
-              Outlet sedang tutup sementara. Jam operasional{' '}
-              <span className="font-mono tabular-nums font-semibold">
-                {storeSettings.open_hour}–{storeSettings.close_hour} WIB
-              </span>
-              . Kamu tetap dapat melihat katalog menu kami.
-            </p>
-          </div>
-        )}
-
-        <div className="mt-7 pb-5 border-b border-[#E5E7EB] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
-            <div
-              role="tablist"
-              aria-label="Filter kategori menu"
-              className="flex items-center gap-2"
-            >
-              {CATALOG_CATEGORIES.map((category) => {
-                const isActive = selectedCategory === category;
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setSelectedCategory(category)}
-                    className={`relative h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                      isActive
-                        ? 'text-white border-[#003D29]'
-                        : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:text-[#003D29] hover:border-[#003D29]/40'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="activeCategoryPill"
-                        transition={POPOVER_TRANSITION}
-                        className="absolute inset-0 rounded-[11px] bg-[#003D29]"
-                      />
-                    )}
-                    <span className="relative z-10">{category}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleToggleOneLiterFilter}
-              data-testid="filter-1liter-chip"
-              className={`h-10 px-3.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isOneLiterFilterActive
-                  ? 'bg-[#E6F2EE] text-[#003D29] border-[#003D29]'
-                  : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:text-[#003D29] hover:border-[#003D29]/40'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>1 Liter</span>
-              {isOneLiterFilterActive && <X className="w-3.5 h-3.5 ml-0.5" strokeWidth={2} />}
-            </button>
-          </div>
-
-          <div className="relative w-full md:w-72 lg:w-80">
-            <Search
-              className="w-4 h-4 text-[#4B5563] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              strokeWidth={1.5}
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Cari menu kopi"
-              placeholder="Cari kopi, matcha, literan..."
-              className="w-full h-10 pl-10 pr-9 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#003D29] focus:ring-2 focus:ring-[#003D29]/15 transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Hapus pencarian"
-                className="w-7 h-7 rounded-lg text-[#4B5563] hover:text-[#0A1410] absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-5 mb-5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B5563]">
-          <p>
-            Menampilkan{' '}
-            <span className="font-mono tabular-nums font-semibold text-[#0A1410]">
-              {filteredProducts.length}
-            </span>{' '}
-            menu
-            {selectedCategory !== 'Semua' ? ` · ${selectedCategory}` : ''}
-            {isOneLiterFilterActive ? ' · Tersedia Ukuran 1 Liter' : ''}
-          </p>
-
-          {isOneLiterFilterActive && (
-            <button
-              type="button"
-              onClick={handleClearSizeFilter}
-              className="text-xs font-semibold text-[#003D29] hover:underline cursor-pointer"
-            >
-              Tampilkan semua ukuran
-            </button>
-          )}
-        </div>
-
-        {isLoading && filteredProducts.length === 0 ? (
-          <MenuGridSkeleton count={6} />
-        ) : filteredProducts.length === 0 ? (
-          <div className="py-16 px-4 text-center bg-white border border-[#E5E7EB] rounded-2xl">
-            <div className="w-11 h-11 rounded-xl bg-[#E6F2EE] mx-auto flex items-center justify-center text-[#003D29]">
-              <Coffee className="w-5 h-5" strokeWidth={1.5} />
-            </div>
-            <h2 className="mt-4 text-base font-semibold text-[#0A1410]">
-              Menu tidak ditemukan
-            </h2>
-            <p className="mt-1 text-xs sm:text-sm text-[#4B5563] max-w-sm mx-auto">
-              {searchQuery
-                ? `Tidak ada minuman yang cocok dengan kata kunci "${searchQuery}".`
-                : 'Belum ada menu untuk filter yang dipilih.'}
-            </p>
-            <MotionButton
-              type="button"
-              onClick={() => {
-                setSelectedCategory('Semua');
-                setSearchQuery('');
-                if (isOneLiterFilterActive) handleClearSizeFilter();
-              }}
-              className="mt-5 h-10 px-4 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors cursor-pointer"
-            >
-              Tampilkan Semua Menu
-            </MotionButton>
-          </div>
-        ) : (
-          <motion.div
-            key={`${selectedCategory}:${sizeParam}:${searchQuery.trim()}`}
-            variants={STAGGER_CONTAINER_VARIANTS}
-            initial="hidden"
-            animate="visible"
-            className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5 lg:gap-6"
+    <BuyerAppShell
+      mode="subpage"
+      title={pageTitle}
+      subtitle="Katalog Lengkap"
+      backHref="/"
+      rightAction={<CatalogRatingBadge />}
+    >
+      {/* 1. Apple Liquid Glass Search Bar */}
+      <div className="relative">
+        <Search
+          className="w-4 h-4 text-[#003D29]/70 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+          strokeWidth={2}
+        />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          aria-label="Cari menu kopi"
+          placeholder="Cari kopi susu, matcha, literan..."
+          className="w-full h-12 pl-11 pr-10 rounded-full glass-light text-sm text-[#0A1410] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#003D29]/25 transition-all"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery('')}
+            aria-label="Hapus pencarian"
+            className="w-7 h-7 rounded-full text-[#4B5563] hover:text-[#0A1410] absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-pointer"
           >
-            {filteredProducts.map((product) => (
-              <motion.div key={product.id} variants={STAGGER_ITEM_VARIANTS}>
-                <ProductCard
-                  product={product}
-                  onSelect={setSelectedProduct}
-                  onQuickAdd={handleInstantAddProduct}
-                  isStoreClosed={!storeSettings.is_open}
-                />
-              </motion.div>
-            ))}
-          </motion.div>
+            <X className="w-3.5 h-3.5" strokeWidth={2} />
+          </button>
         )}
-      </main>
+      </div>
 
-      <ReviewsShowcase compact />
+      {/* 2. Fulfillment Mode Quick Switcher */}
+      {preferredMode && (
+        <div className="glass-card-list rounded-full p-1 inline-flex items-center">
+          <button
+            type="button"
+            onClick={() => handleToggleFulfillmentMode('delivery')}
+            className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              preferredMode === 'delivery'
+                ? 'bg-[#003D29] text-white'
+                : 'text-[#4B5563] hover:text-[#003D29]'
+            }`}
+          >
+            <Bike className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>Antar ke Alamat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToggleFulfillmentMode('pickup')}
+            className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              preferredMode === 'pickup'
+                ? 'bg-[#003D29] text-white'
+                : 'text-[#4B5563] hover:text-[#003D29]'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>Pick-Up Gerbang</span>
+          </button>
+        </div>
+      )}
 
-      <Footer storeSettings={storeSettings} />
+      {!storeSettings.is_open && (
+        <div className="p-4 rounded-[22px] bg-white border border-[#B91C1C]/30 flex items-start gap-3">
+          <AlertCircle
+            className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5"
+            strokeWidth={1.75}
+          />
+          <p className="text-xs text-[#0A1410] leading-relaxed">
+            Outlet sedang tutup sementara. Jam operasional{' '}
+            <span className="font-mono tabular-nums font-semibold">
+              {storeSettings.open_hour}–{storeSettings.close_hour} WIB
+            </span>
+            . Kamu tetap dapat melihat katalog menu kami.
+          </p>
+        </div>
+      )}
+
+      {/* 3. Category Pills + Size Filter Pills */}
+      <div className="space-y-3">
+        <div
+          role="tablist"
+          aria-label="Filter kategori menu"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5"
+        >
+          {CATALOG_CATEGORIES.map((category) => {
+            const isActive = selectedCategory === category;
+            return (
+              <button
+                key={category}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setSelectedCategory(category)}
+                className={`relative h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-white border-[#003D29]'
+                    : 'bg-white text-[#4B5563] border-black/8 hover:text-[#003D29] hover:border-[#003D29]/40'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="activeCategoryPill"
+                    transition={POPOVER_TRANSITION}
+                    className="absolute inset-0 rounded-full bg-[#003D29]"
+                  />
+                )}
+                <span className="relative z-10">{category}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Variant Size Filter Chips */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5">
+          {SIZE_FILTER_OPTIONS.map((opt) => {
+            const isActive = sizeParam === opt.id;
+            return (
+              <button
+                key={opt.id || 'all-sizes'}
+                type="button"
+                data-testid={
+                  opt.id === '1liter' ? 'filter-1liter-chip' : undefined
+                }
+                onClick={() => handleSelectSizeFilter(opt.id)}
+                className={`h-8 px-3.5 rounded-full text-[11px] font-semibold whitespace-nowrap border inline-flex items-center gap-1 transition-all active:scale-[0.97] cursor-pointer ${
+                  isActive
+                    ? 'bg-[#E6F2EE] text-[#003D29] border-[#003D29]/40'
+                    : 'bg-white/80 text-[#4B5563] border-black/8 hover:text-[#003D29]'
+                }`}
+              >
+                {opt.id === '1liter' && (
+                  <Sparkles className="w-3 h-3" strokeWidth={2} />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4. Result Count */}
+      <div className="flex items-center justify-between gap-2 text-xs text-[#4B5563]">
+        <p>
+          Menampilkan{' '}
+          <span className="font-mono tabular-nums font-bold text-[#0A1410]">
+            {filteredProducts.length}
+          </span>{' '}
+          menu
+          {selectedCategory !== 'Semua' ? ` · ${selectedCategory}` : ''}
+          {sizeParam ? ` · ${VARIANT_META[sizeParam].shortLabel}` : ''}
+        </p>
+
+        {(sizeParam || selectedCategory !== 'Semua' || searchQuery) && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCategory('Semua');
+              setSearchQuery('');
+              handleSelectSizeFilter('');
+            }}
+            className="text-xs font-semibold text-[#003D29] hover:underline cursor-pointer"
+          >
+            Reset Filter
+          </button>
+        )}
+      </div>
+
+      {/* 5. 60 FPS Crisp Solid Menu Grid (Zero backdrop-blur on scroll cards) */}
+      {isLoading && filteredProducts.length === 0 ? (
+        <MenuGridSkeleton count={6} />
+      ) : filteredProducts.length === 0 ? (
+        <div className="py-14 px-5 text-center glass-card-list rounded-[24px]">
+          <div className="w-12 h-12 rounded-full bg-[#E6F2EE] mx-auto flex items-center justify-center text-[#003D29]">
+            <Coffee className="w-5 h-5" strokeWidth={1.75} />
+          </div>
+          <h2 className="mt-4 text-base font-bold text-[#0A1410]">
+            Menu tidak ditemukan
+          </h2>
+          <p className="mt-1 text-xs text-[#4B5563] max-w-xs mx-auto leading-relaxed">
+            {searchQuery
+              ? `Tidak ada minuman yang cocok dengan kata kunci "${searchQuery}".`
+              : 'Belum ada menu untuk filter yang dipilih.'}
+          </p>
+          <MotionButton
+            type="button"
+            onClick={() => {
+              setSelectedCategory('Semua');
+              setSearchQuery('');
+              handleSelectSizeFilter('');
+            }}
+            className="mt-5 h-10 px-5 rounded-full bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors cursor-pointer"
+          >
+            Tampilkan Semua Menu
+          </MotionButton>
+        </div>
+      ) : (
+        <motion.div
+          key={`${selectedCategory}:${sizeParam}:${searchQuery.trim()}`}
+          variants={STAGGER_CONTAINER_VARIANTS}
+          initial="hidden"
+          animate="visible"
+          className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-4"
+        >
+          {filteredProducts.map((product) => (
+            <motion.div key={product.id} variants={STAGGER_ITEM_VARIANTS}>
+              <ProductCard
+                product={product}
+                onSelect={setSelectedProduct}
+                onQuickAdd={handleInstantAddProduct}
+                isStoreClosed={!storeSettings.is_open}
+              />
+            </motion.div>
+          ))}
+        </motion.div>
+      )}
+
+      <div className="-mx-5 pt-2">
+        <ReviewsShowcase compact />
+      </div>
+
+      <div className="-mx-5">
+        <Footer storeSettings={storeSettings} />
+      </div>
 
       <ProductCustomizeSheet
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={addItem}
       />
-      <CartDrawer />
-      <TrackOrderModal />
-    </div>
+    </BuyerAppShell>
   );
 }

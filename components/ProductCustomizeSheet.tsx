@@ -10,6 +10,7 @@ import {
   Coffee,
   Minus,
   Plus,
+  Star,
   X,
 } from 'lucide-react';
 import type {
@@ -20,6 +21,7 @@ import type {
   SugarLevelOption,
   TemperatureOption,
 } from '@/types';
+import { useUI } from '@/context/UIContext';
 import {
   calculateUnitPrice,
   DEFAULT_ADDONS,
@@ -94,6 +96,8 @@ function ProductCustomizeForm({
   onClose: () => void;
   onAddToCart: ProductCustomizeSheetProps['onAddToCart'];
 }) {
+  const { showToast } = useUI();
+
   const galleryImages = useMemo(
     () => normalizeProductImages(product.images, product.image_url),
     [product.images, product.image_url]
@@ -172,7 +176,11 @@ function ProductCustomizeForm({
     const el = galleryRef.current;
     if (!el || el.clientWidth <= 0) return;
     const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
-    if (nextIdx !== activeSlide && nextIdx >= 0 && nextIdx < galleryImages.length) {
+    if (
+      nextIdx !== activeSlide &&
+      nextIdx >= 0 &&
+      nextIdx < galleryImages.length
+    ) {
       setActiveSlide(nextIdx);
     }
   };
@@ -204,6 +212,10 @@ function ProductCustomizeForm({
       note,
       quantity: clampedQty,
     });
+    showToast(
+      `${clampedQty}x ${product.name} (${VARIANT_META[selectedVariant.id].shortLabel}) masuk keranjang`,
+      'success'
+    );
     onClose();
   };
 
@@ -220,7 +232,7 @@ function ProductCustomizeForm({
         exit={{ opacity: 0 }}
         transition={BACKDROP_TRANSITION}
         onClick={onClose}
-        className="fixed inset-0 bg-[#0A1410]/45 backdrop-blur-md"
+        className="fixed inset-0 bg-[#0A1410]/50 backdrop-blur-md"
       />
 
       <motion.div
@@ -228,47 +240,43 @@ function ProductCustomizeForm({
         initial="hidden"
         animate="visible"
         exit="exit"
-        className="relative z-10 w-full max-w-[540px] max-h-[92vh] md:max-h-[88vh] origin-bottom md:origin-center bg-[#F5F7F6] border-t border-x md:border border-[#E5E7EB] rounded-t-3xl md:rounded-2xl flex flex-col overflow-hidden"
+        className="relative z-10 w-full max-w-[520px] max-h-[92vh] md:max-h-[88vh] origin-bottom md:origin-center bg-white rounded-t-[32px] md:rounded-[32px] flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,43,29,0.35)]"
       >
-        <div className="flex md:hidden justify-center pt-2.5 pb-1 shrink-0 bg-white">
-          <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
-        </div>
-
-        {/* Close Button */}
+        {/* Round Frosted Glass Close Button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Tutup kustomisasi menu"
-          className="absolute top-3.5 right-3.5 z-20 w-9 h-9 rounded-xl bg-white/90 backdrop-blur-md border border-black/10 text-[#0A1410] hover:bg-white flex items-center justify-center shadow-xs cursor-pointer"
+          className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer"
         >
-          <X className="w-4 h-4" strokeWidth={1.5} />
+          <X className="w-4 h-4" strokeWidth={2} />
         </button>
 
-        {/* Scrollable Body including Swipeable 2-4 Photo Gallery */}
+        {/* Scrollable Body: Deep Forest Top Gallery + Overlapping White Curved Sheet */}
         <form
           id="customize-drink-form"
           onSubmit={handleSubmit}
-          className="flex-1 overflow-y-auto"
+          className="flex-1 overflow-y-auto bg-white"
         >
-          {/* Swipeable 2–4 Photo Gallery */}
-          <div className="relative bg-white border-b border-[#E5E7EB]">
+          {/* #003D29 Top Visual Header with Swipeable 2–4 WebP Gallery */}
+          <div className="relative bg-[#003D29]">
             <div
               ref={galleryRef}
               onScroll={handleGalleryScroll}
               aria-label={`Galeri foto ${product.name}`}
-              className="flex overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar"
             >
               {galleryImages.map((src, idx) => (
                 <div
                   key={`${product.id}-img-${idx}`}
-                  className="relative w-full h-52 sm:h-56 shrink-0 snap-center bg-[#E6F2EE]"
+                  className="relative w-full h-60 sm:h-64 shrink-0 snap-center bg-[#002B1D]"
                 >
                   {!failedImages[idx] ? (
                     <Image
                       src={src}
                       alt={`${product.name} foto ${idx + 1}`}
                       fill
-                      sizes="(max-width: 640px) 100vw, 540px"
+                      sizes="(max-width: 640px) 100vw, 520px"
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedImages((prev) => ({ ...prev, [idx]: true }))
@@ -276,10 +284,14 @@ function ProductCustomizeForm({
                       className="object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#003D29]/50">
-                      <Coffee className="w-8 h-8" strokeWidth={1.5} />
+                    <div className="w-full h-full flex items-center justify-center text-[#E6F2EE]/40">
+                      <Coffee className="w-10 h-10" strokeWidth={1.5} />
                     </div>
                   )}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-[#002B1D]/55"
+                  />
                 </div>
               ))}
             </div>
@@ -291,22 +303,22 @@ function ProductCustomizeForm({
                   onClick={() => scrollToSlide(activeSlide - 1)}
                   disabled={activeSlide === 0}
                   aria-label="Foto sebelumnya"
-                  className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 backdrop-blur-md border border-black/10 text-[#0A1410] items-center justify-center disabled:opacity-35 cursor-pointer"
+                  className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/35 backdrop-blur-md border border-white/25 text-white items-center justify-center disabled:opacity-35 cursor-pointer"
                 >
-                  <ChevronLeft className="w-4 h-4" strokeWidth={1.75} />
+                  <ChevronLeft className="w-4 h-4" strokeWidth={2} />
                 </button>
                 <button
                   type="button"
                   onClick={() => scrollToSlide(activeSlide + 1)}
                   disabled={activeSlide >= galleryImages.length - 1}
                   aria-label="Foto berikutnya"
-                  className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 backdrop-blur-md border border-black/10 text-[#0A1410] items-center justify-center disabled:opacity-35 cursor-pointer"
+                  className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/35 backdrop-blur-md border border-white/25 text-white items-center justify-center disabled:opacity-35 cursor-pointer"
                 >
-                  <ChevronRight className="w-4 h-4" strokeWidth={1.75} />
+                  <ChevronRight className="w-4 h-4" strokeWidth={2} />
                 </button>
 
-                {/* Indicator Dots */}
-                <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-1.5">
+                {/* Indicator Dots positioned safely above curved white sheet */}
+                <div className="absolute bottom-11 inset-x-0 flex items-center justify-center gap-1.5 z-10">
                   {galleryImages.map((_, idx) => (
                     <button
                       key={`dot-${idx}`}
@@ -315,8 +327,8 @@ function ProductCustomizeForm({
                       aria-label={`Lihat foto ${idx + 1}`}
                       className={`h-1.5 rounded-full transition-all cursor-pointer ${
                         activeSlide === idx
-                          ? 'w-5 bg-[#003D29]'
-                          : 'w-1.5 bg-white/80 border border-black/15'
+                          ? 'w-5 bg-white'
+                          : 'w-1.5 bg-white/50'
                       }`}
                     />
                   ))}
@@ -325,51 +337,61 @@ function ProductCustomizeForm({
             )}
           </div>
 
-          {/* Product Info Header */}
-          <div className="px-5 py-4 bg-white border-b border-[#E5E7EB]">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
-                  {product.category}
-                </span>
-                <h2
-                  id="customize-sheet-title"
-                  className="mt-0.5 text-lg font-semibold tracking-[-0.02em] text-[#0A1410]"
+          {/* White Curved Sheet Overlapping Top Photo (-mt-8 rounded-t-[32px]) */}
+          <div className="relative z-10 bg-white rounded-t-[32px] -mt-8 px-6 pt-7 pb-6 space-y-5 shadow-[0_-10px_28px_rgba(0,0,0,0.12)]">
+            {/* Signature Ombe Floating Round Rating Badge (-top-6 right-6) */}
+            <div
+              data-testid="sheet-floating-rating-badge"
+              aria-label="Rating menu 4.9 dari 5"
+              className="absolute -top-6 right-6 w-12 h-12 rounded-full bg-[#003D29] text-white border-[3px] border-white shadow-[0_8px_20px_rgba(0,61,41,0.34)] flex flex-col items-center justify-center"
+            >
+              <Star
+                className="w-3 h-3 fill-amber-300 text-amber-300"
+                strokeWidth={1.5}
+              />
+              <span className="font-mono tabular-nums text-[11px] font-bold leading-none mt-0.5">
+                4.9
+              </span>
+            </div>
+
+            {/* Product Title & Price Header */}
+            <div className="pr-10 space-y-1.5">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-[0.08em] text-[#003D29]">
+                {product.category}
+              </span>
+              <h2
+                id="customize-sheet-title"
+                className="text-xl font-bold tracking-[-0.025em] text-[#0A1410] leading-tight"
+              >
+                {product.name}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <p
+                  data-testid="sheet-variant-price"
+                  className="font-mono tabular-nums text-lg font-bold text-[#003D29]"
                 >
-                  {product.name}
-                </h2>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="flex items-center justify-end gap-1.5">
-                  {variantDiscountPct && selectedVariant.compareAtPrice ? (
+                  {formatRupiah(selectedVariant.price)}
+                </p>
+                {variantDiscountPct && selectedVariant.compareAtPrice ? (
+                  <>
                     <span className="font-mono tabular-nums text-xs text-[#9CA3AF] line-through">
                       {formatRupiah(selectedVariant.compareAtPrice)}
                     </span>
-                  ) : null}
-                  <p
-                    data-testid="sheet-variant-price"
-                    className="font-mono tabular-nums text-base font-bold text-[#003D29]"
-                  >
-                    {formatRupiah(selectedVariant.price)}
-                  </p>
-                </div>
-                {variantDiscountPct ? (
-                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded-md bg-[#E6F2EE] text-[#003D29] font-mono tabular-nums text-[10px] font-semibold">
-                    Hemat {variantDiscountPct}%
-                  </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#E6F2EE] text-[#003D29] font-mono tabular-nums text-[10px] font-bold">
+                      Hemat {variantDiscountPct}%
+                    </span>
+                  </>
                 ) : null}
               </div>
+              <p className="text-[13px] leading-relaxed text-[#4B5563] pt-1">
+                {product.description}
+              </p>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">
-              {product.description}
-            </p>
-          </div>
 
-          <div className="px-5 py-4 space-y-5">
-            {/* Variant Size Pills (Cup / Botol 250ml / 1 Liter) */}
+            {/* 3 Variant Size Pills (Cup / 250ml / 1 Liter) */}
             <fieldset>
               <div className="flex items-baseline justify-between mb-2.5">
-                <legend className="text-[13px] font-semibold tracking-[-0.01em] text-[#0A1410]">
+                <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
                   Ukuran Kemasan
                 </legend>
                 <span className="text-[11px] font-medium text-[#4B5563]">
@@ -394,21 +416,19 @@ function ProductCustomizeForm({
                       onClick={() => handleSelectVariant(variant)}
                       aria-pressed={isSelected}
                       data-testid={`variant-pill-${variant.id}`}
-                      className={`relative p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 ${
+                      className={`relative p-3 rounded-2xl border text-left transition-all active:scale-[0.97] flex flex-col justify-between gap-1 ${
                         isDisabled
-                          ? 'bg-[#F5F7F6] border-[#E5E7EB] opacity-55 cursor-not-allowed'
+                          ? 'bg-[#F5F7F6] border-black/5 opacity-55 cursor-not-allowed'
                           : isSelected
-                            ? 'bg-[#003D29] text-white border-[#003D29] cursor-pointer shadow-xs'
-                            : 'bg-white text-[#0A1410] border-[#E5E7EB] hover:border-[#003D29]/45 cursor-pointer'
+                            ? 'bg-[#003D29] text-white border-[#003D29] cursor-pointer shadow-[0_8px_18px_rgba(0,61,41,0.22)]'
+                            : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40 cursor-pointer'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold">
-                          {shortTitle}
-                        </span>
+                        <span className="text-xs font-bold">{shortTitle}</span>
                         {pct && !isDisabled ? (
                           <span
-                            className={`text-[9px] font-mono tabular-nums font-semibold px-1.5 py-0.5 rounded-md ${
+                            className={`text-[9px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-full ${
                               isSelected
                                 ? 'bg-white/20 text-white'
                                 : 'bg-[#E6F2EE] text-[#003D29]'
@@ -421,7 +441,7 @@ function ProductCustomizeForm({
 
                       <div>
                         <span
-                          className={`font-mono tabular-nums text-xs font-semibold block ${
+                          className={`font-mono tabular-nums text-xs font-bold block ${
                             isSelected ? 'text-white' : 'text-[#003D29]'
                           }`}
                         >
@@ -429,11 +449,11 @@ function ProductCustomizeForm({
                         </span>
                         {variant.id === '1liter' && !isDisabled && (
                           <span
-                            className={`text-[9px] leading-tight block mt-0.5 ${
-                              isSelected ? 'text-[#E6F2EE]' : 'text-[#4B5563]'
+                            className={`text-[9px] font-semibold leading-tight block mt-0.5 ${
+                              isSelected ? 'text-[#E6F2EE]' : 'text-[#003D29]'
                             }`}
                           >
-                            Paling Hemat
+                            Hemat!
                           </span>
                         )}
                       </div>
@@ -441,25 +461,25 @@ function ProductCustomizeForm({
                   );
                 })}
               </div>
-              {selectedVariant.id === 'cup' && (
+              {selectedVariant.id === 'cup' ? (
                 <p className="mt-2 text-[11px] text-[#4B5563]">
                   Tersedia untuk Pick-Up &amp; pengantaran jarak maks. 8 km.
                 </p>
-              )}
-              {selectedVariant.id !== 'cup' && (
+              ) : (
                 <p className="mt-2 text-[11px] text-[#003D29] font-medium">
                   Botol tersegel higienis — bisa diantar hingga 20 km.
                 </p>
               )}
             </fieldset>
 
+            {/* Temperature Pills */}
             <fieldset>
-              <div className="flex items-baseline justify-between mb-2.5">
-                <legend className="text-[13px] font-semibold tracking-[-0.01em] text-[#0A1410]">
+              <div className="flex items-baseline justify-between mb-2">
+                <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
                   Suhu
                 </legend>
                 <span className="text-[11px] font-medium text-[#4B5563]">
-                  Wajib · Pilih 1
+                  Pilih 1
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -471,10 +491,10 @@ function ProductCustomizeForm({
                       type="button"
                       onClick={() => setTemperature(temp)}
                       aria-pressed={isSelected}
-                      className={`h-11 rounded-xl text-sm font-semibold transition-colors border cursor-pointer ${
+                      className={`h-11 rounded-full text-xs font-bold transition-all active:scale-[0.97] border cursor-pointer ${
                         isSelected
-                          ? 'bg-[#003D29] text-white border-[#003D29]'
-                          : 'bg-white text-[#0A1410] border-[#E5E7EB] hover:border-[#003D29]/45'
+                          ? 'bg-[#003D29] text-white border-[#003D29] shadow-[0_6px_14px_rgba(0,61,41,0.2)]'
+                          : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
                       }`}
                     >
                       {temp}
@@ -484,13 +504,14 @@ function ProductCustomizeForm({
               </div>
             </fieldset>
 
+            {/* Sugar Level Pills */}
             <fieldset>
-              <div className="flex items-baseline justify-between mb-2.5">
-                <legend className="text-[13px] font-semibold tracking-[-0.01em] text-[#0A1410]">
+              <div className="flex items-baseline justify-between mb-2">
+                <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
                   Tingkat Gula
                 </legend>
                 <span className="text-[11px] font-medium text-[#4B5563]">
-                  Wajib · Pilih 1
+                  Pilih 1
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -502,10 +523,10 @@ function ProductCustomizeForm({
                       type="button"
                       onClick={() => setSugarLevel(level)}
                       aria-pressed={isSelected}
-                      className={`h-11 px-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer ${
+                      className={`h-10 px-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all active:scale-[0.97] border cursor-pointer ${
                         isSelected
                           ? 'bg-[#003D29] text-white border-[#003D29]'
-                          : 'bg-white text-[#0A1410] border-[#E5E7EB] hover:border-[#003D29]/45'
+                          : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
                       }`}
                     >
                       {level}
@@ -515,14 +536,15 @@ function ProductCustomizeForm({
               </div>
             </fieldset>
 
+            {/* Optional Addons */}
             <fieldset>
-              <div className="flex items-baseline justify-between mb-2.5">
-                <legend className="text-[13px] font-semibold tracking-[-0.01em] text-[#0A1410]">
+              <div className="flex items-baseline justify-between mb-2">
+                <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
                   Tambahan
                 </legend>
                 <span className="text-[11px] text-[#4B5563]">Opsional</span>
               </div>
-              <div className="bg-white border border-[#E5E7EB] rounded-2xl divide-y divide-[#E5E7EB] overflow-hidden">
+              <div className="bg-[#F5F7F6] border border-black/5 rounded-2xl divide-y divide-black/5 overflow-hidden">
                 {availableAddons.map((addon) => {
                   const isChecked = selectedAddonIds.includes(addon.id);
                   return (
@@ -532,18 +554,18 @@ function ProductCustomizeForm({
                       role="checkbox"
                       aria-checked={isChecked}
                       onClick={() => toggleAddon(addon.id)}
-                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F5F7F6] transition-colors cursor-pointer"
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#E6F2EE]/45 transition-colors cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
                             isChecked
                               ? 'bg-[#003D29] border-[#003D29] text-white'
-                              : 'bg-white border-[#D1D5DB]'
+                              : 'bg-white border-black/15'
                           }`}
                         >
                           {isChecked && (
-                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                            <Check className="w-3 h-3" strokeWidth={2.5} />
                           )}
                         </span>
                         <span className="text-[13px] font-medium text-[#0A1410]">
@@ -559,13 +581,14 @@ function ProductCustomizeForm({
               </div>
             </fieldset>
 
+            {/* Optional Barista Note */}
             <div>
-              <div className="flex items-baseline justify-between mb-2">
+              <div className="flex items-baseline justify-between mb-1.5">
                 <label
                   htmlFor="drink-custom-note"
-                  className="text-[13px] font-semibold tracking-[-0.01em] text-[#0A1410]"
+                  className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]"
                 >
-                  Catatan
+                  Catatan Barista
                 </label>
                 <span className="text-[11px] text-[#4B5563]">Opsional</span>
               </div>
@@ -576,24 +599,25 @@ function ProductCustomizeForm({
                 onChange={(e) => setNote(e.target.value.slice(0, 140))}
                 placeholder="Contoh: Es sedikit, pisahkan gula"
                 maxLength={140}
-                className="w-full h-11 px-3.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#003D29] focus:ring-2 focus:ring-[#003D29]/15 transition-colors"
+                className="w-full h-11 px-4 rounded-2xl bg-[#F5F7F6] border border-black/8 text-sm text-[#0A1410] placeholder:text-[#9CA3AF] focus:outline-none focus:bg-white focus:border-[#003D29] focus:ring-2 focus:ring-[#003D29]/15 transition-colors"
               />
             </div>
           </div>
         </form>
 
-        <div className="px-5 py-3.5 pb-safe bg-white border-t border-[#E5E7EB] flex items-center gap-2.5 shrink-0">
-          <div className="flex items-center h-12 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] shrink-0">
+        {/* Bottom Sticky Pill Stepper + Full-Rounded CTA */}
+        <div className="px-5 py-3.5 pb-safe glass-light border-b-0 border-x-0 rounded-none flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center h-12 rounded-full bg-white border border-black/10 px-1 shrink-0">
             <button
               type="button"
               onClick={() => setQuantity((q) => Math.max(1, q - 1))}
               disabled={clampedQty <= 1}
               aria-label="Kurangi jumlah"
-              className="w-9 h-full flex items-center justify-center text-[#0A1410] disabled:text-[#D1D5DB] transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[#0A1410] hover:bg-[#F5F7F6] disabled:text-[#D1D5DB] transition-colors cursor-pointer"
             >
-              <Minus className="w-4 h-4" strokeWidth={1.5} />
+              <Minus className="w-4 h-4" strokeWidth={2} />
             </button>
-            <span className="w-7 text-center font-mono tabular-nums text-sm font-semibold text-[#0A1410]">
+            <span className="w-7 text-center font-mono tabular-nums text-sm font-bold text-[#0A1410]">
               {clampedQty}
             </span>
             <button
@@ -601,9 +625,9 @@ function ProductCustomizeForm({
               onClick={() => setQuantity((q) => Math.min(maxStock, q + 1))}
               disabled={clampedQty >= maxStock}
               aria-label="Tambah jumlah"
-              className="w-9 h-full flex items-center justify-center text-[#003D29] disabled:text-[#D1D5DB] transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[#003D29] hover:bg-[#E6F2EE] disabled:text-[#D1D5DB] transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" strokeWidth={1.5} />
+              <Plus className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
 
@@ -611,13 +635,13 @@ function ProductCustomizeForm({
             type="submit"
             form="customize-drink-form"
             disabled={!selectedVariant.isAvailable || selectedVariant.stock <= 0}
-            className="flex-1 h-12 px-3 rounded-xl bg-[#003D29] text-white text-[13px] font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer"
+            className="flex-1 h-12 px-4 rounded-full bg-[#003D29] text-white text-[13px] font-bold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer shadow-[0_10px_24px_rgba(0,61,41,0.28)]"
           >
-            <span>+ Tambah ke Keranjang</span>
+            <span>Tambah ke Keranjang</span>
             <span aria-hidden="true" className="text-[#E6F2EE]/60">
               ·
             </span>
-            <span className="font-mono tabular-nums font-semibold">
+            <span className="font-mono tabular-nums font-bold">
               {formatRupiah(totalPrice)}
             </span>
           </MotionButton>

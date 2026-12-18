@@ -1,4 +1,8 @@
 import { isValidCoordinate } from '@/lib/shipping';
+import {
+  sanitizeAddressDetail,
+  type AddressDetail,
+} from '@/lib/address';
 
 export const GUEST_PROFILE_STORAGE_KEY = 'chescoffe_guest_profile';
 export const COD_MAX_AMOUNT = 100000;
@@ -8,6 +12,7 @@ export interface GuestProfile {
   phone: string;
   address: string;
   landmark: string;
+  addressDetail?: AddressDetail;
   lat: number | null;
   lng: number | null;
 }
@@ -32,6 +37,10 @@ export function sanitizeGuestProfile(raw: unknown): GuestProfile | null {
   const phone = typeof obj.phone === 'string' ? obj.phone.slice(0, 24) : '';
   const address = typeof obj.address === 'string' ? obj.address.slice(0, 240) : '';
   const landmark = typeof obj.landmark === 'string' ? obj.landmark.slice(0, 160) : '';
+  const addressDetail =
+    obj.addressDetail && typeof obj.addressDetail === 'object'
+      ? sanitizeAddressDetail(obj.addressDetail)
+      : undefined;
 
   const rawLat = typeof obj.lat === 'number' ? obj.lat : Number(obj.lat);
   const rawLng = typeof obj.lng === 'number' ? obj.lng : Number(obj.lng);
@@ -47,6 +56,7 @@ export function sanitizeGuestProfile(raw: unknown): GuestProfile | null {
     phone,
     address,
     landmark,
+    ...(addressDetail ? { addressDetail } : {}),
     lat: validPin ? rawLat : null,
     lng: validPin ? rawLng : null,
   };

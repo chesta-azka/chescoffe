@@ -93,15 +93,15 @@ export function ProductCard({
           ? `Pilih ${product.name}, mulai ${formatRupiah(lowestPrice)}`
           : `${product.name}, Habis`
       }
-      className={`group w-full h-full text-left bg-white border border-black/5 rounded-2xl ${
+      className={`group w-full h-full text-left glass-card-list rounded-[22px] ${
         compact ? 'p-3' : 'p-3.5'
-      } flex flex-col shadow-[0_4px_20px_rgba(0,61,41,0.05)] transition-all duration-200 ${
+      } flex flex-col transition-all duration-200 ${
         isDisabled
           ? 'opacity-70 cursor-not-allowed'
-          : 'hover:border-[#003D29]/45 hover:-translate-y-0.5 hover:shadow-[0_10px_28px_rgba(0,61,41,0.1)] cursor-pointer'
+          : 'hover:border-[#003D29]/40 hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,61,41,0.09)] active:scale-[0.98] cursor-pointer'
       }`}
     >
-      <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#F5F7F6] border border-[#E5E7EB]/70 shrink-0">
+      <div className="relative w-full aspect-square rounded-[16px] overflow-hidden bg-[#F5F7F6] border border-black/5 shrink-0">
         {!imgError && coverImage ? (
           <Image
             src={coverImage}
@@ -124,19 +124,19 @@ export function ProductCard({
         )}
 
         {isOutOfStock ? (
-          <div className="absolute top-2 left-2 px-2.5 py-1 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#B91C1C]">
+          <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-white border border-black/10 text-[10px] font-bold text-[#B91C1C]">
             Habis
           </div>
         ) : isLowStock ? (
-          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] font-mono tabular-nums text-[10px] font-semibold text-[#B45309]">
+          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#FFFBEB] border border-[#FDE68A] font-mono tabular-nums text-[10px] font-bold text-[#B45309]">
             Sisa {stockCount}
           </div>
         ) : bestDiscountPct ? (
-          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-[#003D29] text-white font-mono tabular-nums text-[10px] font-semibold">
+          <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-[#003D29] text-white font-mono tabular-nums text-[10px] font-bold">
             Hemat {bestDiscountPct}%
           </div>
         ) : badgeText ? (
-          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-[#003D29] text-white text-[10px] font-semibold">
+          <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-[#003D29] text-white text-[10px] font-bold">
             {badgeText}
           </div>
         ) : null}
@@ -144,12 +144,12 @@ export function ProductCard({
 
       <div className="mt-3 flex-1 flex flex-col">
         {showCategoryLabel && (
-          <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#003D29]">
+          <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#003D29]">
             {product.category}
           </span>
         )}
 
-        <h3 className="mt-1 text-sm sm:text-[15px] font-semibold tracking-[-0.02em] text-[#0A1410] leading-snug line-clamp-2">
+        <h3 className="mt-1 text-sm sm:text-[15px] font-bold tracking-[-0.02em] text-[#0A1410] leading-snug line-clamp-2">
           {product.name}
         </h3>
 
@@ -171,7 +171,7 @@ export function ProductCard({
               </p>
             ) : null}
             <span
-              className={`font-mono tabular-nums text-sm font-semibold ${
+              className={`font-mono tabular-nums text-sm font-bold ${
                 !isOutOfStock ? 'text-[#0A1410]' : 'text-[#4B5563]'
               }`}
             >
@@ -185,7 +185,7 @@ export function ProductCard({
               disabled={isDisabled}
               onClick={handleInstantAdd}
               aria-label={`Tambah cepat ${product.name} ke keranjang`}
-              className={`w-9 h-9 rounded-xl transition-all flex items-center justify-center shrink-0 active:scale-95 cursor-pointer ${
+              className={`w-9 h-9 rounded-full transition-all flex items-center justify-center shrink-0 active:scale-95 cursor-pointer ${
                 justAdded
                   ? 'bg-[#003D29] text-white shadow-sm'
                   : 'bg-[#E6F2EE] text-[#003D29] hover:bg-[#003D29] hover:text-white'

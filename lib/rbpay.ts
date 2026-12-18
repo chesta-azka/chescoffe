@@ -160,6 +160,11 @@ export async function createRbpayPayment(
   const timeoutId = setTimeout(() => controller.abort(), 12000);
 
   try {
+    const safeAmount = Math.max(0, Math.round(Number(payload.amount) || 0));
+    if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+      throw new Error('Nominal transaksi QRIS tidak valid.');
+    }
+
     const response = await fetch(endpoint, {
       method: 'POST',
       signal: controller.signal,
@@ -169,7 +174,7 @@ export async function createRbpayPayment(
         'X-API-Key': apiKey,
       },
       body: JSON.stringify({
-        amount: Math.round(payload.amount),
+        amount: safeAmount,
         merchant_ref: payload.order_code,
         customer_name: payload.customer_name.slice(0, 100),
         description: `Pesanan Chescoffe ${payload.order_code}`.slice(0, 255),
@@ -177,17 +182,27 @@ export async function createRbpayPayment(
       }),
     });
 
-    const json = (await response.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const rawText = await response.text().catch(() => '');
+    let json: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        json = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        json = {};
+      }
+    }
 
     if (!response.ok || json.success === false) {
-      const msg =
-        typeof json.message === 'string'
-          ? json.message
-          : `RBPay request failed with HTTP ${response.status}`;
-      throw new Error(msg);
+      const gatewayMessage =
+        typeof json.message === 'string' && json.message.trim()
+          ? json.message.trim()
+          : `RBPay merespons HTTP ${response.status}`;
+      console.error('RBPay create transaction rejected:', {
+        orderCode: payload.order_code,
+        status: response.status,
+        message: gatewayMessage,
+      });
+      throw new Error(`Gateway QRIS menolak transaksi: ${gatewayMessage}`);
     }
 
     const data =
@@ -221,7 +236,7 @@ export async function createRbpayPayment(
     const totalAmount =
       typeof data.total_amount === 'number' && Number.isFinite(data.total_amount)
         ? data.total_amount
-        : payload.amount;
+        : safeAmount;
     const uniqueCode =
       typeof data.unique_code === 'number' && Number.isFinite(data.unique_code)
         ? data.unique_code
@@ -255,6 +270,16 @@ export async function createRbpayPayment(
             : expiredAt,
       raw_status: typeof data.status === 'string' ? data.status : 'PENDING',
     };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      console.error('RBPay create transaction timeout (12s):', {
+        orderCode: payload.order_code,
+      });
+      throw new Error(
+        'Gateway pembayaran QRIS tidak merespons dalam 12 detik. Silakan coba lagi.'
+      );
+    }
+    throw err;
   } finally {
     clearTimeout(timeoutId);
   }

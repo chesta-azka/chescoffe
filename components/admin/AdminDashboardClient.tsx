@@ -30,7 +30,9 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
+import { adminFetch } from '@/lib/adminFetch';
 import { useAuth } from '@/context/AuthContext';
+import { useUI } from '@/context/UIContext';
 import { AdminGuard } from '@/components/AdminGuard';
 import { AdminOrdersTab } from '@/components/admin/AdminOrdersTab';
 import { AdminMenuTab } from '@/components/admin/AdminMenuTab';
@@ -211,7 +213,8 @@ function mapFirestoreOrder(id: string, data: DocumentData): AdminOrderRecord {
 
 function AdminDashboardContent() {
   const router = useRouter();
-  const { user, signOut, getIdToken } = useAuth();
+  const { user, signOut } = useAuth();
+  const { showToast } = useUI();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
   const soundEnabled = useSyncExternalStore(
@@ -266,16 +269,10 @@ function AdminDashboardContent() {
 
   const fetchAdminHppMap = useCallback(async () => {
     try {
-      let token = await getIdToken();
-      if (!token) token = await getIdToken(true);
-      if (!token) return;
-
-      const res = await fetch('/api/admin/products', {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { products?: AdminProduct[] };
+      const data = await adminFetch<{ products?: AdminProduct[] }>(
+        '/api/admin/products',
+        { method: 'GET' }
+      );
       if (!Array.isArray(data.products)) return;
 
       const nextMap = new Map<string, Record<ProductVariantId, number>>();
@@ -308,7 +305,7 @@ function AdminDashboardContent() {
     } catch {
       // Keep graceful fallback
     }
-  }, [getIdToken]);
+  }, []);
 
   const callAdminApi = useCallback(
     async <T = Record<string, unknown>>(
@@ -316,34 +313,9 @@ function AdminDashboardContent() {
       method: 'POST' | 'PATCH' | 'DELETE',
       body?: Record<string, unknown>
     ): Promise<T> => {
-      let token = await getIdToken();
-      if (!token) {
-        token = await getIdToken(true);
-      }
-      if (!token) {
-        throw new Error('Sesi admin tidak valid atau kedaluwarsa. Silakan masuk ulang.');
-      }
-
-      const res = await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-
-      const payload = (await res.json().catch(() => ({}))) as {
-        error?: string;
-      } & T;
-
-      if (!res.ok) {
-        throw new Error(payload.error || 'Gagal memproses permintaan admin.');
-      }
-
-      return payload;
+      return adminFetch<T>(url, { method, body });
     },
-    [getIdToken]
+    []
   );
 
   // 1. Real-time Firestore listener for orders (created_at desc)
@@ -670,6 +642,7 @@ function AdminDashboardContent() {
           sort_order: values.sort_order,
         }
       );
+      showToast(`Menu "${values.name}" berhasil diperbarui.`, 'success');
     } else {
       await callAdminApi('/api/admin/products', 'POST', {
         id: values.slug,
@@ -685,6 +658,7 @@ function AdminDashboardContent() {
         is_featured: values.is_featured,
         sort_order: values.sort_order,
       });
+      showToast(`Menu baru "${values.name}" berhasil ditambahkan.`, 'success');
     }
     await fetchAdminHppMap();
   };
@@ -698,10 +672,11 @@ function AdminDashboardContent() {
         'DELETE'
       );
       hppByProductRef.current.delete(productId);
+      showToast('Menu berhasil dihapus.', 'info');
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Gagal menghapus menu.'
-      );
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus menu.';
+      setActionError(msg);
+      showToast(msg, 'error');
       throw err;
     }
   };
@@ -712,10 +687,12 @@ function AdminDashboardContent() {
     try {
       await callAdminApi('/api/admin/products', 'POST', { seedDefaults: true });
       await fetchAdminHppMap();
+      showToast('Katalog menu awal berhasil dimuat.', 'success');
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Gagal mengisi menu awal.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengisi menu awal.';
+      setActionError(msg);
+      showToast(msg, 'error');
       throw err;
     }
   };
