@@ -315,9 +315,6 @@ export function MenuCatalogClient() {
                     : 'bg-white/80 text-[#4B5563] border-black/8 hover:text-[#003D29]'
                 }`}
               >
-                {opt.id === '1liter' && (
-                  <Sparkles className="w-3 h-3" strokeWidth={2} />
-                )}
                 <span>{opt.label}</span>
               </button>
             );

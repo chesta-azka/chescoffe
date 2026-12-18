@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useDragControls } from 'framer-motion';
 import {
   Check,
   ChevronLeft,
@@ -67,17 +67,26 @@ export function ProductCustomizeSheet({
   onAddToCart,
 }: ProductCustomizeSheetProps) {
   const productId = product?.id ?? null;
+  const { setCustomizeSheetOpen } = useUI();
 
   useEffect(() => {
     if (!productId) return;
+    setCustomizeSheetOpen(true);
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [productId, onClose]);
+
+    return () => {
+      setCustomizeSheetOpen(false);
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [productId, onClose, setCustomizeSheetOpen]);
 
   return (
     <AnimatePresence>
@@ -231,6 +240,8 @@ function ProductCustomizeForm({
     onClose();
   };
 
+  const dragControls = useDragControls();
+
   return (
     <div
       role="dialog"
@@ -252,17 +263,25 @@ function ProductCustomizeForm({
         initial="hidden"
         animate="visible"
         exit="exit"
+        drag="y"
+        dragControls={dragControls}
+        dragListener={false}
+        dragConstraints={{ top: 0, bottom: 0 }}
+        dragElastic={{ top: 0, bottom: 0.45 }}
+        onDragEnd={(_, info) => {
+          if (info.offset.y > 90 || info.velocity.y > 250) {
+            onClose();
+          }
+        }}
         className="relative z-10 w-full max-w-[520px] max-h-[92vh] md:max-h-[88vh] origin-bottom md:origin-center bg-white rounded-t-[32px] md:rounded-[32px] flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,43,29,0.35)]"
       >
-        {/* Round Frosted Glass Close Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Tutup kustomisasi menu"
-          className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-black/35 hover:bg-black/50 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+        {/* Sheet Pull-Down Grabber Handle (Drag Initiator with iOS resistance feel) */}
+        <div
+          onPointerDown={(e) => dragControls.start(e)}
+          className="absolute top-0 inset-x-0 h-10 z-30 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
         >
-          <X className="w-4 h-4" strokeWidth={2} />
-        </button>
+          <div className="w-10 h-1.5 rounded-full bg-white/70 backdrop-blur-md shadow-xs" />
+        </div>
 
         {/* Scrollable Body: Deep Forest Top Gallery + Overlapping White Curved Sheet */}
         <form

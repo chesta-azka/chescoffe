@@ -573,7 +573,6 @@ export function LandingClient() {
       <section aria-label="Paket hemat 1 liter" data-testid="upsell-1liter-card">
         <div className="relative overflow-hidden rounded-[26px] glass-forest text-white p-6 space-y-3.5">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-[0.08em] text-[#E6F2EE]">
-            <Sparkles className="w-3 h-3" strokeWidth={2} />
             <span>Best Value · Stok Kulkas</span>
           </span>
 

@@ -26,12 +26,12 @@ const HIDDEN_PREFIXES = ['/admin', '/kurir', '/login', '/checkout', '/track'];
 export function MobileBottomBar() {
   const pathname = usePathname() || '/';
   const { itemCount, subtotal, isHydrated } = useCart();
-  const { openCart } = useUI();
+  const { openCart, isCustomizeSheetOpen } = useUI();
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);
 
-  const isHidden = HIDDEN_PREFIXES.some((prefix) =>
-    pathname.startsWith(prefix)
-  );
+  const isHidden =
+    HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||
+    isCustomizeSheetOpen;
 
   const syncOrdersCount = useCallback(() => {
     const history = loadOrderHistoryFromStorage();

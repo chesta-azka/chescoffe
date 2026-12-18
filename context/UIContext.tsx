@@ -25,6 +25,8 @@ interface UIContextValue {
   isTrackModalOpen: boolean;
   openTrackModal: () => void;
   closeTrackModal: () => void;
+  isCustomizeSheetOpen: boolean;
+  setCustomizeSheetOpen: (open: boolean) => void;
   toast: DynamicToastPayload | null;
   showToast: (
     message: string,
@@ -39,6 +41,7 @@ const UIContext = createContext<UIContextValue | null>(null);
 export function UIProvider({ children }: { children: React.ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isTrackModalOpen, setIsTrackModalOpen] = useState(false);
+  const [isCustomizeSheetOpen, setCustomizeSheetOpen] = useState(false);
   const [toast, setToast] = useState<DynamicToastPayload | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastSeqRef = useRef(0);
@@ -109,6 +112,8 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       isTrackModalOpen,
       openTrackModal,
       closeTrackModal,
+      isCustomizeSheetOpen,
+      setCustomizeSheetOpen,
       toast,
       showToast,
       dismissToast,
@@ -120,6 +125,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
       isTrackModalOpen,
       openTrackModal,
       closeTrackModal,
+      isCustomizeSheetOpen,
       toast,
       showToast,
       dismissToast,
