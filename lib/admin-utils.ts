@@ -8,6 +8,7 @@ export interface AdminOrderItem {
   variant_label?: string;
   temperature: string;
   sugar_level: string;
+  ice_level?: string;
   selected_addons?: Array<{ id: string; label: string; price_delta?: number }>;
   note?: string;
   quantity: number;
@@ -28,6 +29,17 @@ export interface AdminOrderRecord {
   separate_ice?: boolean;
   delivery_address: string;
   delivery_landmark?: string;
+  address_detail?: {
+    street?: string;
+    houseNumber?: string;
+    rt?: string;
+    rw?: string;
+    kelurahan?: string;
+    kecamatan?: string;
+    city?: string;
+    postalCode?: string;
+    landmark?: string;
+  } | null;
   delivery_lat?: number | null;
   delivery_lng?: number | null;
   distance_km?: number | null;
@@ -55,6 +67,144 @@ export interface AdminOrderRecord {
   updated_at_ms: number;
 }
 
+export function extractEpochMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }
+  if (value && typeof value === 'object') {
+    const maybeTs = value as {
+      toMillis?: () => number;
+      seconds?: unknown;
+      _seconds?: unknown;
+    };
+    if (typeof maybeTs.toMillis === 'function') {
+      const ms = maybeTs.toMillis();
+      if (Number.isFinite(ms)) return ms;
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      return maybeTs.seconds * 1000;
+    }
+    if (typeof maybeTs._seconds === 'number') {
+      return maybeTs._seconds * 1000;
+    }
+  }
+  return Date.now();
+}
+
+export function mapRawOrderToAdminRecord(
+  id: string,
+  data: Record<string, unknown>
+): AdminOrderRecord {
+  const rawItems = Array.isArray(data.items_summary)
+    ? data.items_summary
+    : Array.isArray(data.items)
+      ? data.items
+      : [];
+
+  const items: AdminOrderItem[] = rawItems.map((raw) => {
+    const entry = (raw && typeof raw === 'object' ? raw : {}) as Record<
+      string,
+      unknown
+    >;
+    return {
+      product_id: String(entry.product_id ?? ''),
+      product_name: String(entry.product_name ?? 'Menu Chescoffe'),
+      variant_id:
+        entry.variant_id === 'cup' ||
+        entry.variant_id === '250ml' ||
+        entry.variant_id === '1liter'
+          ? entry.variant_id
+          : undefined,
+      variant_label:
+        typeof entry.variant_label === 'string'
+          ? entry.variant_label
+          : undefined,
+      temperature: String(entry.temperature ?? 'Ice'),
+      sugar_level: String(entry.sugar_level ?? 'Normal Sugar'),
+      ice_level:
+        typeof entry.ice_level === 'string' && entry.ice_level.trim()
+          ? entry.ice_level.trim()
+          : undefined,
+      selected_addons: Array.isArray(entry.selected_addons)
+        ? (entry.selected_addons as AdminOrderItem['selected_addons'])
+        : [],
+      note: typeof entry.note === 'string' ? entry.note : '',
+      quantity: Number(entry.quantity ?? 1),
+      unit_price: Number(entry.unit_price ?? 0),
+      line_total: Number(entry.line_total ?? 0),
+    };
+  });
+
+  const rawAddressDetail =
+    data.address_detail &&
+    typeof data.address_detail === 'object' &&
+    !Array.isArray(data.address_detail)
+      ? (data.address_detail as AdminOrderRecord['address_detail'])
+      : null;
+
+  return {
+    id,
+    order_code: String(data.order_code ?? id),
+    user_id: typeof data.user_id === 'string' ? data.user_id : null,
+    customer_uid: String(data.customer_uid ?? 'guest'),
+    customer_name: String(data.customer_name ?? 'Pelanggan'),
+    customer_phone: String(data.customer_phone ?? ''),
+    customer_email:
+      typeof data.customer_email === 'string' ? data.customer_email : null,
+    is_member: Boolean(data.is_member),
+    fulfillment_type:
+      data.fulfillment_type === 'pickup' ? 'pickup' : 'delivery',
+    separate_ice: Boolean(data.separate_ice),
+    delivery_address: String(data.delivery_address ?? ''),
+    delivery_landmark:
+      typeof data.delivery_landmark === 'string'
+        ? data.delivery_landmark
+        : undefined,
+    address_detail: rawAddressDetail,
+    delivery_lat:
+      typeof data.delivery_lat === 'number' ? data.delivery_lat : null,
+    delivery_lng:
+      typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
+    distance_km: typeof data.distance_km === 'number' ? data.distance_km : null,
+    item_count: Number(data.item_count ?? items.length),
+    subtotal: Number(data.subtotal ?? 0),
+    member_discount_rate: Number(data.member_discount_rate ?? 0),
+    member_discount_amount: Number(data.member_discount_amount ?? 0),
+    used_free_drink: Boolean(data.used_free_drink),
+    free_drink_discount_amount: Number(data.free_drink_discount_amount ?? 0),
+    voucher_code:
+      typeof data.voucher_code === 'string' ? data.voucher_code : null,
+    voucher_discount_amount: Number(data.voucher_discount_amount ?? 0),
+    first_buyer_promo_amount: Number(data.first_buyer_promo_amount ?? 0),
+    shipping_subsidy_amount: Number(data.shipping_subsidy_amount ?? 0),
+    delivery_fee: Number(data.delivery_fee ?? 0),
+    grand_total: Number(data.grand_total ?? 0),
+    totalHpp: typeof data.totalHpp === 'number' ? data.totalHpp : undefined,
+    totalSubsidy:
+      typeof data.totalSubsidy === 'number' ? data.totalSubsidy : undefined,
+    estimatedProfit:
+      typeof data.estimatedProfit === 'number'
+        ? data.estimatedProfit
+        : undefined,
+    status: (data.status as OrderStatus) ?? 'MENUNGGU',
+    payment_method: String(data.payment_method ?? 'qris'),
+    deliveryProofPhoto:
+      typeof data.deliveryProofPhoto === 'string'
+        ? data.deliveryProofPhoto
+        : null,
+    loyalty_stamp_awarded: Boolean(data.loyalty_stamp_awarded),
+    items_summary: items,
+    created_at_ms: extractEpochMs(
+      data.created_at_ms ?? data.created_at ?? data.createdAt ?? data.updated_at
+    ),
+    updated_at_ms: extractEpochMs(
+      data.updated_at_ms ?? data.updated_at ?? data.updatedAt ?? data.created_at
+    ),
+  };
+}
+
 export interface TodayAdminSummary {
   totalIncomingOrders: number;
   totalRevenueToday: number;
@@ -74,6 +224,7 @@ export type StandardOrderStatus =
   | 'MENUNGGU'
   | 'DITERIMA'
   | 'DIBUAT'
+  | 'SIAP_ANTAR'
   | 'SIAP_DIAMBIL'
   | 'DITERIMA_KURIR'
   | 'KURIR_JALAN'
@@ -83,7 +234,7 @@ export const STANDARD_ORDER_STATUS_FLOW: readonly StandardOrderStatus[] = [
   'MENUNGGU',
   'DITERIMA',
   'DIBUAT',
-  'DITERIMA_KURIR',
+  'SIAP_ANTAR',
   'KURIR_JALAN',
   'SELESAI',
 ] as const;
@@ -108,6 +259,7 @@ export function normalizeToStandardStatus(
     case 'MENUNGGU_PEMBAYARAN':
     case 'pending_payment':
       return 'MENUNGGU';
+    case 'PAID':
     case 'DITERIMA':
     case 'PESANAN_MASUK':
     case 'confirmed':
@@ -117,11 +269,13 @@ export function normalizeToStandardStatus(
     case 'SEDANG_DIRACIK':
     case 'brewing':
       return 'DIBUAT';
+    case 'SIAP_ANTAR':
+      return 'SIAP_ANTAR';
     case 'SIAP_DIAMBIL':
       return 'SIAP_DIAMBIL';
     case 'DITERIMA_KURIR':
     case 'ready_for_pickup':
-      return 'DITERIMA_KURIR';
+      return 'SIAP_ANTAR';
     case 'KURIR_JALAN':
     case 'DIANTAR_KURIR':
     case 'on_delivery':
@@ -143,6 +297,20 @@ export function normalizeToStandardStatus(
   }
 }
 
+export function isActiveAdminOrderStatus(status: OrderStatus | string): boolean {
+  const normalized = normalizeToStandardStatus(status);
+  return (
+    normalized === 'MENUNGGU' ||
+    normalized === 'DITERIMA' ||
+    normalized === 'DIBUAT' ||
+    normalized === 'SIAP_ANTAR' ||
+    normalized === 'SIAP_DIAMBIL' ||
+    normalized === 'DITERIMA_KURIR' ||
+    normalized === 'KURIR_JALAN' ||
+    normalized === 'PERLU_CEK_ADMIN'
+  );
+}
+
 export function getNextOrderStatusAction(
   status: OrderStatus | string,
   fulfillmentType: 'pickup' | 'delivery' = 'delivery'
@@ -150,28 +318,30 @@ export function getNextOrderStatusAction(
   const normalized = normalizeToStandardStatus(status);
   switch (normalized) {
     case 'MENUNGGU':
-    case 'PERLU_CEK_ADMIN':
-      return { nextStatus: 'DITERIMA', label: 'Terima Pesanan' };
     case 'DITERIMA':
-      return { nextStatus: 'DIBUAT', label: 'Mulai Buat Kopi' };
+    case 'PERLU_CEK_ADMIN':
+      return { nextStatus: 'DIBUAT', label: 'Terima & Racik' };
     case 'DIBUAT':
       return fulfillmentType === 'pickup'
         ? { nextStatus: 'SIAP_DIAMBIL', label: 'Siap Diambil di Gerbang' }
-        : { nextStatus: 'DITERIMA_KURIR', label: 'Serahkan ke Kurir' };
+        : { nextStatus: 'SIAP_ANTAR', label: 'Packing / Siap' };
     case 'SIAP_DIAMBIL':
-      return { nextStatus: 'SELESAI', label: 'Sudah Diambil Pembeli' };
+      return { nextStatus: 'SELESAI', label: 'Selesai (Sudah Diambil)' };
+    case 'SIAP_ANTAR':
     case 'DITERIMA_KURIR':
-      return { nextStatus: 'KURIR_JALAN', label: 'Kurir Jalan' };
+      return { nextStatus: 'KURIR_JALAN', label: 'Mulai Antar (GPS ON)' };
     case 'KURIR_JALAN':
-      return { nextStatus: 'SELESAI', label: 'Tandai Selesai' };
+      return { nextStatus: 'SELESAI', label: 'Selesai' };
     default:
       return null;
   }
 }
 
 const PAID_OR_ACTIVE_STATUSES: ReadonlySet<string> = new Set([
+  'PAID',
   'DITERIMA',
   'DIBUAT',
+  'SIAP_ANTAR',
   'SIAP_DIAMBIL',
   'DITERIMA_KURIR',
   'KURIR_JALAN',
@@ -222,9 +392,10 @@ export function getOrderStatusMeta(status: OrderStatus | string): OrderStatusMet
         borderClass: 'border-[#003D29]/35',
         dotClass: 'bg-[#003D29]',
       };
+    case 'SIAP_ANTAR':
     case 'DITERIMA_KURIR':
       return {
-        label: 'Diterima Kurir',
+        label: 'Siap Antar',
         textClass: 'text-[#002B1D]',
         bgClass: 'bg-[#E6F2EE]',
         borderClass: 'border-[#002B1D]/30',
@@ -303,6 +474,7 @@ export function sortOrdersForAdmin(
     if (normalized === 'DITERIMA') return 1;
     if (normalized === 'MENUNGGU') return 2;
     if (normalized === 'DIBUAT') return 3;
+    if (normalized === 'SIAP_ANTAR') return 4;
     if (normalized === 'SIAP_DIAMBIL') return 4;
     if (normalized === 'DITERIMA_KURIR') return 4;
     if (normalized === 'KURIR_JALAN') return 5;

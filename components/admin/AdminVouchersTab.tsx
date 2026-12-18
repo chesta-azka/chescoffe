@@ -210,15 +210,11 @@ export function AdminVouchersTab() {
         },
       });
 
-      setVouchers((prev) =>
-        prev.map((v) =>
-          v.code === voucher.code ? { ...v, isActive: !v.isActive } : v
-        )
-      );
       showToast(
         `Voucher ${voucher.code} ${!voucher.isActive ? 'diaktifkan' : 'dinonaktifkan'}.`,
         'info'
       );
+      await reloadVouchers();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal mengubah status voucher.';
@@ -238,10 +234,10 @@ export function AdminVouchersTab() {
         method: 'DELETE',
       });
 
-      setVouchers((prev) => prev.filter((v) => v.code !== code));
       setConfirmDeleteCode(null);
       setSuccessMsg(`Voucher ${code} dihapus.`);
       showToast(`Voucher ${code} dihapus.`, 'info');
+      await reloadVouchers();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal menghapus voucher.';

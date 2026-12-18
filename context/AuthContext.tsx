@@ -11,6 +11,7 @@ import React, {
 import {
   createUserWithEmailAndPassword,
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -55,6 +56,7 @@ interface AuthContextValue {
   isAdmin: boolean;
   isFirebaseConnected: boolean;
   signInWithGoogle: () => Promise<User | null>;
+  switchGoogleAccount: () => Promise<User | null>;
   signInWithEmail: (email: string, password: string) => Promise<User | null>;
   registerWithEmail: (
     displayName: string,
@@ -64,6 +66,7 @@ interface AuthContextValue {
   resendVerificationEmail: () => Promise<{ ok: boolean; error?: string }>;
   reloadCurrentUser: () => Promise<boolean>;
   saveUserProfile: (input: ProfileUpdateInput) => Promise<UserLoyaltyProfile>;
+  patchUserProfile: (partial: Partial<UserLoyaltyProfile>) => void;
   sendPasswordReset: (email: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
@@ -251,6 +254,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const switchGoogleAccount = useCallback(async (): Promise<User | null> => {
+    setAuthError(null);
+    if (!auth) {
+      setAuthError(
+        'Konfigurasi autentikasi Firebase belum aktif. Periksa pengaturan proyek.'
+      );
+      return null;
+    }
+
+    const freshProvider = new GoogleAuthProvider();
+    freshProvider.setCustomParameters({ prompt: 'select_account' });
+
+    setIsSigningIn(true);
+    try {
+      const result = await signInWithPopup(auth, freshProvider);
+      setUser(result.user);
+      const profile = await ensureUserLoyaltyProfile(result.user);
+      setUserProfile(profile);
+      return result.user;
+    } catch (error: unknown) {
+      const code = extractAuthErrorCode(error);
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, freshProvider);
+          return null;
+        } catch (redirectError: unknown) {
+          const redirectMsg = mapAuthErrorToGenericMessage(
+            extractAuthErrorCode(redirectError),
+            'google'
+          );
+          if (redirectMsg) {
+            setAuthError(redirectMsg);
+          }
+          return null;
+        }
+      }
+
+      const msg = mapAuthErrorToGenericMessage(code, 'google');
+      if (msg) {
+        setAuthError(msg);
+      }
+      return null;
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, []);
+
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<User | null> => {
       setAuthError(null);
@@ -389,6 +442,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const patchUserProfile = useCallback(
+    (partial: Partial<UserLoyaltyProfile>) => {
+      setUserProfile((prev) => (prev ? { ...prev, ...partial } : prev));
+    },
+    []
+  );
+
   const sendPasswordReset = useCallback(
     async (email: string): Promise<boolean> => {
       setAuthError(null);
@@ -476,11 +536,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAdmin: Boolean(user && isEmailVerified && isClientAdminEmail(user.email)),
       isFirebaseConnected: isFirebaseConfigured,
       signInWithGoogle,
+      switchGoogleAccount,
       signInWithEmail,
       registerWithEmail,
       resendVerificationEmail,
       reloadCurrentUser,
       saveUserProfile,
+      patchUserProfile,
       sendPasswordReset,
       signOut,
       getIdToken,
@@ -495,11 +557,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authError,
       isEmailVerified,
       signInWithGoogle,
+      switchGoogleAccount,
       signInWithEmail,
       registerWithEmail,
       resendVerificationEmail,
       reloadCurrentUser,
       saveUserProfile,
+      patchUserProfile,
       sendPasswordReset,
       signOut,
       getIdToken,

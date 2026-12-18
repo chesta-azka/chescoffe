@@ -3,25 +3,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  ChevronRight,
   Coffee,
   Compass,
   Home,
   Loader2,
   LocateFixed,
   LogIn,
+  LogOut,
   MapPin,
   Phone,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { useAuth } from '@/context/AuthContext';
+import { useUser } from '@/context/UserContext';
 import { useUI } from '@/context/UIContext';
 import {
   buildDiceBearAvatarUrl,
@@ -76,13 +80,16 @@ const DEFAULT_PROFILE_COORDS: Coordinates = {
 };
 
 export function ProfileClient() {
+  const router = useRouter();
   const {
     user,
-    userProfile,
-    authReady,
+    profile: userProfile,
+    loading,
     isEmailVerified,
-    saveUserProfile,
-  } = useAuth();
+    saveProfile,
+    switchGoogleAccount,
+    logout,
+  } = useUser();
   const { showToast } = useUI();
 
   const [displayName, setDisplayName] = useState('');
@@ -108,28 +115,34 @@ export function ProfileClient() {
   const [locatingGps, setLocatingGps] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [hydratedUid, setHydratedUid] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const skipNextReverseRef = useRef(true);
 
+  const isHydrated = Boolean(user && hydratedUid === user.uid);
+
+  // Wait strictly until auth & profile loading settle (`!loading && user !== null`),
+  // and re-hydrate automatically whenever the signed-in UID changes (e.g. account switch).
   useEffect(() => {
-    if (!authReady || isHydrated) return;
+    if (loading || !user || hydratedUid === user.uid) return;
 
     const timer = window.setTimeout(() => {
       const localGuest = loadGuestProfileFromStorage();
       setDisplayName(
         userProfile?.displayName ||
-          user?.displayName ||
+          user.displayName ||
           localGuest?.name ||
           ''
       );
       setPhone(userProfile?.phone || localGuest?.phone || '');
-      setPhotoURL(userProfile?.photoURL || user?.photoURL || null);
+      setPhotoURL(userProfile?.photoURL || user.photoURL || null);
 
       const savedDetail =
         userProfile?.addressDetail || localGuest?.addressDetail;
@@ -157,13 +170,20 @@ export function ProfileClient() {
         typeof savedLng === 'number' &&
         isValidCoordinate(savedLat, savedLng)
       ) {
+        skipNextReverseRef.current = true;
         setCoords({ lat: savedLat, lng: savedLng });
+      } else {
+        skipNextReverseRef.current = true;
+        setCoords(DEFAULT_PROFILE_COORDS);
       }
-      setIsHydrated(true);
+
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      setHydratedUid(user.uid);
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [authReady, isHydrated, user, userProfile]);
+  }, [loading, hydratedUid, user, userProfile]);
 
   // 400ms debounced Mapbox reverse geocoding whenever pin moves
   useEffect(() => {
@@ -406,7 +426,7 @@ export function ProfileClient() {
 
     setIsSaving(true);
     try {
-      await saveUserProfile({
+      await saveProfile({
         displayName: trimmedName,
         phone: trimmedPhone,
         address: formattedAddress,
@@ -443,6 +463,42 @@ export function ProfileClient() {
     }
   };
 
+  const handleSwitchGoogleAccount = async () => {
+    if (isSwitchingAccount || isLoggingOut) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsSwitchingAccount(true);
+    try {
+      const nextUser = await switchGoogleAccount();
+      if (nextUser) {
+        setHydratedUid(null);
+        showToast(
+          `Berhasil beralih ke ${nextUser.email || 'akun Google baru'}`,
+          'success'
+        );
+      }
+    } catch {
+      showToast('Gagal beralih akun Google. Silakan coba lagi.', 'error');
+    } finally {
+      setIsSwitchingAccount(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut || isSwitchingAccount) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      setHydratedUid(null);
+      showToast('Berhasil keluar', 'success');
+      router.push('/');
+    } catch {
+      showToast('Gagal keluar dari akun. Silakan coba lagi.', 'error');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
   const effectivePreview =
     photoURL ||
     generateForestGreenSvgAvatar(
@@ -466,7 +522,7 @@ export function ProfileClient() {
         </Link>
       }
     >
-      {!authReady ? (
+      {loading ? (
         <div className="space-y-4">
           <SkeletonBlock className="h-44 rounded-[24px] border border-black/5" />
           <SkeletonBlock className="h-80 rounded-[24px] border border-black/5" />
@@ -1043,6 +1099,86 @@ export function ProfileClient() {
           </form>
 
           <LoyaltyCard compact />
+
+          {/* Apple Settings Style: Account & Session Controls */}
+          <section
+            aria-label="Pengaturan Akun dan Sesi"
+            data-testid="profile-account-session-section"
+            className="space-y-2.5"
+          >
+            <p className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4B5563]">
+              Akun &amp; Sesi
+            </p>
+            <div className="glass-card-list rounded-[24px] overflow-hidden divide-y divide-black/[0.06]">
+              <button
+                type="button"
+                onClick={() => void handleSwitchGoogleAccount()}
+                disabled={isSwitchingAccount || isLoggingOut}
+                data-testid="btn-switch-google-account"
+                className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-[#E6F2EE]/55 active:bg-[#E6F2EE]/80 disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
+                    {isSwitchingAccount ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        strokeWidth={1.85}
+                      />
+                    ) : (
+                      <RefreshCw className="w-4 h-4" strokeWidth={1.85} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#0A1410]">
+                      {isSwitchingAccount
+                        ? 'Membuka Pemilih Akun Google...'
+                        : 'Beralih Akun Google'}
+                    </p>
+                    <p className="text-xs text-[#4B5563] truncate">
+                      Masuk dengan akun Google lain ({user.email})
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight
+                  className="w-4 h-4 text-[#9CA3AF] shrink-0"
+                  strokeWidth={1.75}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                disabled={isLoggingOut || isSwitchingAccount}
+                data-testid="btn-logout-account"
+                className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-[#FEF2F2]/75 active:bg-[#FEF2F2] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#FEF2F2] text-[#B91C1C] flex items-center justify-center shrink-0">
+                    {isLoggingOut ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        strokeWidth={1.85}
+                      />
+                    ) : (
+                      <LogOut className="w-4 h-4" strokeWidth={1.85} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#B91C1C]">
+                      {isLoggingOut ? 'Keluar dari Sesi...' : 'Keluar (Logout)'}
+                    </p>
+                    <p className="text-xs text-[#4B5563]">
+                      Akhiri sesi di perangkat ini dan kembali ke Beranda
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight
+                  className="w-4 h-4 text-[#B91C1C]/60 shrink-0"
+                  strokeWidth={1.75}
+                />
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </BuyerAppShell>

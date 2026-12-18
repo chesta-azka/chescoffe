@@ -11,6 +11,7 @@ import {
   Star,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useUser } from '@/context/UserContext';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
 import {
@@ -44,13 +45,14 @@ export function PersonalHomeHeader({
   closeHour,
 }: PersonalHomeHeaderProps) {
   const pathname = usePathname();
-  const { user, userProfile, isAdmin } = useAuth();
+  const { isAdmin } = useAuth();
+  const { user, profile: userProfile, stamps } = useUser();
   const { itemCount, isHydrated } = useCart();
   const { openCart, openTrackModal } = useUI();
 
   // Read local device hour ONLY inside useEffect to prevent SSR/CSR hydration mismatch
   const [localHour, setLocalHour] = useState<number | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -73,16 +75,15 @@ export function PersonalHomeHeader({
         ? `Halo, ${firstName}`
         : 'Halo, Coffee Lovers!';
 
-  const stampsCount = user ? Math.min(10, Math.max(0, userProfile?.stamps ?? 0)) : 2;
+  const stampsCount = user ? Math.min(10, Math.max(0, stamps)) : 2;
   const stampHref = user ? '/#loyalty-card' : '/login?tab=register';
   const avatarSeed = rawName || user?.email || 'chescoffe-guest';
   const fallbackSvg = generateForestGreenSvgAvatar(avatarSeed);
+  const candidateAvatar = userProfile?.photoURL
+    ? optimizeCloudinaryUrl(userProfile.photoURL)
+    : buildDiceBearAvatarUrl(avatarSeed);
   const resolvedAvatar =
-    !avatarFailed && userProfile?.photoURL
-      ? optimizeCloudinaryUrl(userProfile.photoURL)
-      : !avatarFailed
-        ? buildDiceBearAvatarUrl(avatarSeed)
-        : fallbackSvg;
+    failedAvatarSrc === candidateAvatar ? fallbackSvg : candidateAvatar;
 
   const navLinks = [
     { href: '/', label: 'Beranda' },
@@ -217,7 +218,7 @@ export function PersonalHomeHeader({
               src={resolvedAvatar}
               alt={firstName ? `Avatar ${firstName}` : 'Profil Chescoffe'}
               decoding="async"
-              onError={() => setAvatarFailed(true)}
+              onError={() => setFailedAvatarSrc(candidateAvatar)}
               className="w-full h-full object-cover"
             />
           </Link>

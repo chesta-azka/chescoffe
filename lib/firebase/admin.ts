@@ -10,6 +10,7 @@ import {
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getDatabase, type Database } from 'firebase-admin/database';
+import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 
 function normalizePrivateKey(raw: string): string {
   let cleaned = raw.trim();
@@ -162,6 +163,9 @@ export const adminRtdb: Database | null =
   adminApp && hasFirebaseServiceAccount && databaseURL
     ? getDatabase(adminApp)
     : null;
+
+export const adminMessaging: Messaging | null =
+  adminApp && hasFirebaseServiceAccount ? getMessaging(adminApp) : null;
 
 export function getAdminApp(): App | null {
   return adminApp;

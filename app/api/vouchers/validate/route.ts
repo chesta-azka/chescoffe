@@ -6,6 +6,7 @@ import {
   normalizeVoucherCode,
 } from '@/lib/vouchers';
 import { checkRateLimit, extractClientIp } from '@/lib/rateLimit';
+import { logAuditEvent } from '@/lib/auditLog';
 import type { Voucher } from '@/types';
 
 export const runtime = 'nodejs';
@@ -18,6 +19,12 @@ export async function POST(req: NextRequest) {
     windowMs: 60_000,
   });
   if (!rl.allowed) {
+    void logAuditEvent({
+      category: 'SECURITY',
+      action: 'RATE_LIMIT_TRIGGERED',
+      actor: ip,
+      metadata: { path: '/api/vouchers/validate', retryAfterSeconds: rl.retryAfterSeconds },
+    });
     return NextResponse.json(
       {
         valid: false,

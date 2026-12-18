@@ -1,5 +1,6 @@
 import type {
   CartItem,
+  IceLevelOption,
   Product,
   ProductOption,
   ProductVariant,
@@ -8,25 +9,17 @@ import type {
   TemperatureOption,
 } from '@/types';
 import { getDefaultVariantForProduct, inferVariantId, VARIANT_META } from '@/lib/product-variants';
+import {
+  normalizeIceLevel,
+  normalizeSugarLevel,
+  PAID_ADDONS,
+} from '@/lib/addons';
 
 export const MEMBER_DISCOUNT_RATE = 0.1;
 
-export const DEFAULT_ADDONS: ProductOption[] = [
-  {
-    id: 'extra-espresso',
-    label: 'Extra Espresso',
-    price_delta: 5000,
-    type: 'addon',
-    is_available: true,
-  },
-  {
-    id: 'oat-milk',
-    label: 'Oat Milk',
-    price_delta: 8000,
-    type: 'addon',
-    is_available: true,
-  },
-];
+export const DEFAULT_ADDONS: ProductOption[] = PAID_ADDONS.map((addon) => ({
+  ...addon,
+}));
 
 export interface CartPricingSummary {
   itemCount: number;
@@ -77,6 +70,7 @@ export function createCartItemKey(params: {
   variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
+  iceLevel?: IceLevelOption;
   selectedAddons: Pick<ProductOption, 'id'>[];
   note: string;
 }): string {
@@ -86,7 +80,9 @@ export function createCartItemKey(params: {
     .join(',');
   const normalizedNote = params.note.trim().toLowerCase();
   const variantKey = params.variantId ?? 'cup';
-  return `${params.productId}::${variantKey}::${params.temperature}::${params.sugarLevel}::${addonIds}::${normalizedNote}`;
+  const normalizedSugar = normalizeSugarLevel(params.sugarLevel);
+  const iceKey = params.iceLevel ?? '';
+  return `${params.productId}::${variantKey}::${params.temperature}::${normalizedSugar}::${iceKey}::${addonIds}::${normalizedNote}`;
 }
 
 /**
@@ -98,6 +94,7 @@ export function buildCartItem(params: {
   variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
+  iceLevel?: IceLevelOption;
   selectedAddons: ProductOption[];
   note: string;
   quantity?: number;
@@ -126,6 +123,12 @@ export function buildCartItem(params: {
       ? resolvedVariant.price
       : params.product.base_price;
 
+  const normalizedSugar = normalizeSugarLevel(params.sugarLevel);
+  const resolvedIce = normalizeIceLevel(
+    params.iceLevel,
+    variantId,
+    params.temperature
+  );
   const unitPrice = calculateUnitPrice(basePrice, sortedAddons);
 
   return {
@@ -133,7 +136,8 @@ export function buildCartItem(params: {
       productId: params.product.id,
       variantId,
       temperature: params.temperature,
-      sugarLevel: params.sugarLevel,
+      sugarLevel: normalizedSugar,
+      iceLevel: resolvedIce,
       selectedAddons: sortedAddons,
       note: cleanedNote,
     }),
@@ -146,7 +150,8 @@ export function buildCartItem(params: {
     variant_label: resolvedVariant?.label ?? variantMeta.defaultLabel,
     base_price: basePrice,
     temperature: params.temperature,
-    sugar_level: params.sugarLevel,
+    sugar_level: normalizedSugar,
+    ...(resolvedIce ? { ice_level: resolvedIce } : {}),
     selected_addons: sortedAddons,
     note: cleanedNote,
     quantity,
@@ -237,13 +242,19 @@ export function generateOrderCode(): string {
  * Formats a concise human-readable summary of drink customization options.
  */
 export function formatItemOptionsSummary(
-  item: Pick<CartItem, 'variant_label' | 'temperature' | 'sugar_level' | 'selected_addons'>
+  item: Pick<
+    CartItem,
+    'variant_label' | 'temperature' | 'sugar_level' | 'ice_level' | 'selected_addons'
+  >
 ): string {
   const parts: string[] = [];
   if (item.variant_label) {
     parts.push(item.variant_label);
   }
-  parts.push(item.temperature, item.sugar_level);
+  parts.push(item.temperature, normalizeSugarLevel(item.sugar_level));
+  if (item.ice_level) {
+    parts.push(item.ice_level);
+  }
   if (item.selected_addons.length > 0) {
     parts.push(item.selected_addons.map((addon) => addon.label).join(', '));
   }

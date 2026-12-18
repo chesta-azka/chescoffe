@@ -3,6 +3,7 @@
 export const ADMIN_SOUND_STORAGE_KEY = 'chescoffe_admin_sound_enabled';
 
 let sharedAudioContext: AudioContext | null = null;
+let audioUnlockedByGesture = false;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -16,6 +17,39 @@ function getAudioContext(): AudioContext | null {
     sharedAudioContext = new AudioCtx();
   }
   return sharedAudioContext;
+}
+
+/**
+ * Returns true if the browser Web Audio API context is currently running
+ * and unlocked by a user interaction.
+ */
+export function isOrderAudioUnlocked(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (sharedAudioContext && sharedAudioContext.state === 'running') {
+    return true;
+  }
+  return audioUnlockedByGesture;
+}
+
+/**
+ * Unlocks Web Audio API on an explicit user click (such as the top audio banner
+ * or "Tes Suara" button) so future incoming orders can chime automatically.
+ */
+export async function unlockOrderAudio(): Promise<boolean> {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    if (ctx.state === 'running') {
+      audioUnlockedByGesture = true;
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function loadAdminSoundEnabled(): boolean {
@@ -48,7 +82,13 @@ export function playNewOrderBeep(): boolean {
     if (!ctx) return false;
 
     if (ctx.state === 'suspended') {
-      void ctx.resume();
+      void ctx.resume().then(() => {
+        if (ctx.state === 'running') {
+          audioUnlockedByGesture = true;
+        }
+      });
+    } else if (ctx.state === 'running') {
+      audioUnlockedByGesture = true;
     }
 
     const now = ctx.currentTime;

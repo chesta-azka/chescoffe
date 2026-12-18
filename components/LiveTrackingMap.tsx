@@ -9,7 +9,9 @@ import {
   Clock,
   MessageCircle,
   Navigation,
+  Phone,
   Radio,
+  ShieldCheck,
 } from 'lucide-react';
 import { off, onValue, ref as rtdbRef } from 'firebase/database';
 import { rtdb } from '@/lib/firebase/client';
@@ -22,10 +24,12 @@ import {
 } from '@/lib/shipping';
 import {
   buildAdminSupportWhatsAppLink,
+  buildCourierPhoneHref,
   calculateRemainingDistanceKm,
   formatShortClock,
 } from '@/lib/tracking';
 import { computeSafeEtaRange } from '@/lib/eta';
+import type { LiveActivityPhase } from '@/lib/tracking-phases';
 
 const STALE_GPS_THRESHOLD_MS = 120_000;
 
@@ -49,6 +53,7 @@ interface LiveTrackingMapProps {
   /** RTDB listener is ONLY activated when isLiveActive === true (status === KURIR_JALAN). */
   isLiveActive: boolean;
   isCompleted?: boolean;
+  phase?: LiveActivityPhase;
   adminWhatsapp?: string;
 }
 
@@ -63,6 +68,7 @@ export function LiveTrackingMap({
   customerLng,
   isLiveActive,
   isCompleted = false,
+  phase = 0,
   adminWhatsapp = '6281200000000',
 }: LiveTrackingMapProps) {
   const [courierState, setCourierState] = useState<LiveCourierState | null>(
@@ -160,6 +166,7 @@ export function LiveTrackingMap({
     adminWhatsapp,
     orderCode
   );
+  const courierPhoneHref = buildCourierPhoneHref(adminWhatsapp);
 
   return (
     <section aria-labelledby="live-tracking-map-heading" className="space-y-4">
@@ -217,6 +224,7 @@ export function LiveTrackingMap({
           customerCoords={customerCoords}
           courierCoords={effectiveCourierState?.coords ?? null}
           showCourierMarker={isLiveActive}
+          phase={phase}
         />
       </div>
 
@@ -252,51 +260,74 @@ export function LiveTrackingMap({
         </div>
       )}
 
-      {/* Ombe-Style Glass-Forest Courier Card with 1-Click WA Button */}
+      {/* Official Courier Card (Glass-Forest) with Badge + 1-Click WA & Telepon */}
       <div
         data-testid="glass-forest-courier-card"
-        className="rounded-[24px] glass-forest text-white p-4 sm:p-5 flex items-center justify-between gap-3.5"
+        className="rounded-[24px] glass-forest text-white p-4 sm:p-5 space-y-3.5"
       >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-full bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-            <Bike className="w-5 h-5 text-[#E6F2EE]" strokeWidth={1.85} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]/75">
-              {isLiveActive
-                ? 'Kurir Menuju Lokasimu'
-                : isCompleted
-                  ? 'Pengantaran Selesai'
-                  : 'Kurir Internal Chescoffe'}
-            </p>
-            <p className="text-[15px] font-bold text-white truncate">
-              {isCompleted
-                ? 'Pesanan telah diserahkan'
-                : isLiveActive
-                  ? 'Kurir Chescoffe · Live GPS'
-                  : 'Menunggu pesanan siap diantar'}
-            </p>
-            {!isCompleted && (
-              <p className="mt-0.5 text-xs text-white/80 inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Navigation className="w-3 h-3 text-emerald-300" strokeWidth={2} />
-                <span>{formatDistanceKm(remainingKm)}</span>
-                <span className="font-sans text-white/60">·</span>
-                <span>{safeEta.shortLabel}</span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="relative w-12 h-12 rounded-full bg-white/15 border-2 border-white/30 flex items-center justify-center shrink-0">
+              <Bike className="w-5 h-5 text-[#E6F2EE]" strokeWidth={1.85} />
+              <span
+                aria-hidden="true"
+                className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[#003D29] ${
+                  isLiveActive
+                    ? 'bg-emerald-400'
+                    : isCompleted
+                      ? 'bg-[#E6F2EE]'
+                      : 'bg-amber-300'
+                }`}
+              />
+            </div>
+
+            <div className="min-w-0">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-[0.06em] text-[#E6F2EE]">
+                <ShieldCheck className="w-3 h-3 text-emerald-300" strokeWidth={2} />
+                <span>Kurir Resmi Chescoffe</span>
+              </span>
+              <p className="mt-1 text-[15px] font-bold text-white truncate">
+                {isCompleted
+                  ? 'Pesanan telah diserahkan'
+                  : isLiveActive
+                    ? 'Kurir Menuju Lokasimu'
+                    : phase === 1
+                      ? 'Kurir Bersiap Ambil di Outlet'
+                      : 'Menyiapkan Kurir Terdekat'}
               </p>
-            )}
+              {!isCompleted && (
+                <p className="mt-0.5 text-xs text-white/80 inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <Navigation className="w-3 h-3 text-emerald-300" strokeWidth={2} />
+                  <span>{formatDistanceKm(remainingKm)}</span>
+                  <span className="font-sans text-white/60">·</span>
+                  <span>{safeEta.shortLabel}</span>
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
-        <a
-          href={courierChatWaUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Hubungi kurir via WhatsApp"
-          className="h-10 px-4 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] active:scale-[0.96] text-xs font-bold transition-all inline-flex items-center gap-1.5 shrink-0 shadow-xs"
-        >
-          <MessageCircle className="w-3.5 h-3.5" strokeWidth={2} />
-          <span>Chat WA</span>
-        </a>
+        <div className="grid grid-cols-2 gap-2.5">
+          <a
+            href={courierChatWaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Hubungi kurir via WhatsApp"
+            className="h-10 px-4 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] active:scale-[0.97] text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5 shadow-xs"
+          >
+            <MessageCircle className="w-3.5 h-3.5" strokeWidth={2} />
+            <span>Chat WA</span>
+          </a>
+
+          <a
+            href={courierPhoneHref}
+            aria-label="Telepon kurir Chescoffe"
+            className="h-10 px-4 rounded-full bg-white/15 border border-white/25 text-white hover:bg-white/25 active:scale-[0.97] text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5"
+          >
+            <Phone className="w-3.5 h-3.5" strokeWidth={2} />
+            <span>Telepon</span>
+          </a>
+        </div>
       </div>
     </section>
   );

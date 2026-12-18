@@ -17,6 +17,7 @@ export interface TrackingStepDefinition {
     | 'MENUNGGU'
     | 'DITERIMA'
     | 'DIBUAT'
+    | 'SIAP_ANTAR'
     | 'SIAP_DIAMBIL'
     | 'DITERIMA_KURIR'
     | 'KURIR_JALAN'
@@ -42,9 +43,9 @@ export const TRACKING_STEPS: readonly TrackingStepDefinition[] = [
     subtitle: 'Barista sedang meracik & mengemas kopimu',
   },
   {
-    key: 'DITERIMA_KURIR',
-    title: 'Diterima Kurir',
-    subtitle: 'Pesanan sudah diserahkan ke kurir Chescoffe',
+    key: 'SIAP_ANTAR',
+    title: 'Siap Diantar',
+    subtitle: 'Minuman sudah dikemas & kurir Chescoffe bersiap mengambil',
   },
   {
     key: 'KURIR_JALAN',
@@ -131,6 +132,7 @@ export interface SanitizedTrackingItem {
   variant_label?: string;
   temperature: string;
   sugar_level: string;
+  ice_level?: string;
   selected_addons?: Array<{ id?: string; label: string; price_delta?: number }>;
   quantity: number;
   line_total: number;
@@ -239,7 +241,8 @@ export function buildPublicTrackingPayload(input: {
       ...(item.variant_id ? { variant_id: String(item.variant_id).slice(0, 20) } : {}),
       ...(item.variant_label ? { variant_label: String(item.variant_label).slice(0, 60) } : {}),
       temperature: String(item.temperature ?? 'Ice').slice(0, 20),
-      sugar_level: String(item.sugar_level ?? 'Normal').slice(0, 30),
+      sugar_level: String(item.sugar_level ?? 'Normal Sugar').slice(0, 30),
+      ...(item.ice_level ? { ice_level: String(item.ice_level).slice(0, 24) } : {}),
       selected_addons: Array.isArray(item.selected_addons)
         ? item.selected_addons.map((a) => ({
             label: String(a.label ?? '').slice(0, 60),
@@ -283,8 +286,8 @@ export function getTrackingStepIndex(
     case 'SEDANG_DIRACIK':
     case 'brewing':
       return 2;
+    case 'SIAP_ANTAR':
     case 'SIAP_DIAMBIL':
-      return 3;
     case 'DITERIMA_KURIR':
     case 'ready_for_pickup':
       return 3;
@@ -376,6 +379,11 @@ export function buildAdminSupportWhatsAppLink(
   const waPhone = toWhatsAppNumber(adminPhone || '6281200000000');
   const message = `Halo Admin Chescoffe, saya ingin menanyakan status pesanan saya dengan kode ${orderCode}. Terima kasih.`;
   return `https://wa.me/${encodeURIComponent(waPhone)}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildCourierPhoneHref(adminPhone: string): string {
+  const waPhone = toWhatsAppNumber(adminPhone || '6281200000000');
+  return `tel:+${waPhone}`;
 }
 
 export function buildPickupGateWhatsAppLink(

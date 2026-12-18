@@ -16,11 +16,12 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
-  Package,
+  PackageCheck,
   ReceiptText,
   Send,
   ShieldCheck,
   Snowflake,
+  Sparkles,
   Star,
   Store,
   UserCheck,
@@ -60,6 +61,10 @@ import {
   STAGGER_ITEM_VARIANTS,
 } from '@/lib/motion';
 import { computeSafeEtaRange } from '@/lib/eta';
+import {
+  LIVE_ACTIVITY_STEPS,
+  resolveLiveActivityPhase,
+} from '@/lib/tracking-phases';
 import { updateOrderHistoryStatus } from '@/lib/order-history';
 import { MAX_REVIEW_COMMENT_LENGTH } from '@/lib/reviews';
 import { MotionButton } from '@/components/ui/MotionButton';
@@ -96,6 +101,7 @@ interface PublicTrackedOrder {
   deliveryProofPhoto: string | null;
   items_summary: SanitizedTrackingItem[];
   created_at_ms: number;
+  stage_timestamp_ms: number | null;
   completed_at_ms: number | null;
 }
 
@@ -131,7 +137,11 @@ function mapSanitizedOrder(
           ? entry.variant_label
           : undefined,
       temperature: String(entry.temperature ?? 'Ice'),
-      sugar_level: String(entry.sugar_level ?? 'Normal'),
+      sugar_level: String(entry.sugar_level ?? 'Normal Sugar'),
+      ice_level:
+        typeof entry.ice_level === 'string' && entry.ice_level.trim()
+          ? entry.ice_level.trim()
+          : undefined,
       selected_addons: Array.isArray(entry.selected_addons)
         ? (entry.selected_addons as Array<{ label: string }>).map((a) => ({
             label: String(a?.label ?? ''),
@@ -192,6 +202,14 @@ function mapSanitizedOrder(
       typeof data.created_at_ms === 'number' && Number.isFinite(data.created_at_ms)
         ? data.created_at_ms
         : toMs(data.created_at ?? data.updated_at),
+    stage_timestamp_ms:
+      typeof data.stageTimestamp === 'number' && Number.isFinite(data.stageTimestamp)
+        ? data.stageTimestamp
+        : typeof data.updatedAt === 'number' && Number.isFinite(data.updatedAt)
+          ? data.updatedAt
+          : data.updated_at
+            ? toMs(data.updated_at)
+            : null,
     completed_at_ms:
       typeof data.completed_at_ms === 'number' &&
       Number.isFinite(data.completed_at_ms)
@@ -216,6 +234,18 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
   );
   const [pickupGate, setPickupGate] = useState(DEFAULT_PICKUP_GATE);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [liveClockMs, setLiveClockMs] = useState<number>(0);
+
+  useEffect(() => {
+    const initTimer = window.setTimeout(() => setLiveClockMs(Date.now()), 0);
+    const interval = window.setInterval(() => {
+      setLiveClockMs(Date.now());
+    }, 30_000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   const shareTrackingUrl = useSyncExternalStore(
     () => () => {},
@@ -393,6 +423,22 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
     pickupGate.lat,
     pickupGate.lng
   );
+  const livePhaseState = order
+    ? resolveLiveActivityPhase({
+        status: order.status,
+        fulfillmentType: order.fulfillment_type,
+        stageTimestampMs: order.stage_timestamp_ms ?? order.created_at_ms,
+        nowMs: liveClockMs,
+      })
+    : null;
+  const safeEta = order
+    ? computeSafeEtaRange({
+        fulfillmentType: order.fulfillment_type,
+        status: order.status,
+        durationSeconds: order.travel_duration_seconds,
+        distanceKm: order.distance_km,
+      })
+    : null;
 
   // Sync latest tracking status into localStorage chescoffe_order_history
   useEffect(() => {
@@ -497,8 +543,9 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
         return <Coffee className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
       case 'SIAP_DIAMBIL':
         return <Store className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
+      case 'SIAP_ANTAR':
       case 'DITERIMA_KURIR':
-        return <Package className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
+        return <PackageCheck className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
       case 'KURIR_JALAN':
         return <Bike className={`w-4 h-4 ${iconColor}`} strokeWidth={1.5} />;
       case 'SELESAI':
@@ -515,7 +562,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
       subtitle="Lacak Pesanan"
       backHref="/orders"
       desktopWidth="wide"
-      bottomPaddingClass="pb-12"
+      bottomPaddingClass="pb-36"
       rightAction={
         <div className="flex items-center gap-2 shrink-0">
           <a
@@ -583,8 +630,170 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
             </div>
           </section>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-            {/* LEFT COLUMN (5 cols on Desktop): 6-Step Stepper, Proof Photo, Masked Summary */}
+          <div className="space-y-6">
+            {/* 4-Phase Apple Live Activities Dynamic Tracker Card (Glass-Forest) */}
+            {livePhaseState && livePhaseState.phase >= 0 && (
+              <section
+                aria-label="Live Activities status pesanan"
+                data-testid="live-activities-tracker-card"
+                data-phase={String(livePhaseState.phase)}
+                className="relative overflow-hidden rounded-[28px] glass-forest text-white p-5 sm:p-6 space-y-5"
+              >
+                {/* Subtle Celebration Confetti Dots on Phase 3 (SELESAI) */}
+                {livePhaseState.showCelebration && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden"
+                  >
+                    {[
+                      { left: '12%', delay: 0, color: 'bg-emerald-300' },
+                      { left: '28%', delay: 0.15, color: 'bg-amber-300' },
+                      { left: '48%', delay: 0.08, color: 'bg-white' },
+                      { left: '68%', delay: 0.22, color: 'bg-emerald-200' },
+                      { left: '84%', delay: 0.12, color: 'bg-amber-200' },
+                    ].map((dot, idx) => (
+                      <motion.span
+                        key={idx}
+                        initial={{ y: -12, opacity: 0, scale: 0.6 }}
+                        animate={{
+                          y: [0, 38, 64],
+                          opacity: [0, 0.95, 0],
+                          scale: [0.7, 1.15, 0.7],
+                        }}
+                        transition={{
+                          duration: 2.2,
+                          delay: dot.delay,
+                          repeat: 2,
+                          ease: 'easeOut',
+                        }}
+                        style={{ left: dot.left }}
+                        className={`absolute top-2 w-2 h-2 rounded-full ${dot.color}`}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 border border-white/20 text-[11px] font-bold text-[#E6F2EE]">
+                      {livePhaseState.phase === 3 ? (
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" strokeWidth={2} />
+                      ) : (
+                        <span className="relative flex h-2 w-2">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                        </span>
+                      )}
+                      <span>{livePhaseState.badgeLabel}</span>
+                    </div>
+
+                    <h2 className="text-lg sm:text-xl font-bold tracking-[-0.02em] text-white leading-snug">
+                      {livePhaseState.headline}
+                    </h2>
+                    <p className="text-xs sm:text-[13px] text-white/85 leading-relaxed max-w-2xl">
+                      {livePhaseState.description}
+                    </p>
+                  </div>
+
+                  {safeEta && livePhaseState.phase < 3 && (
+                    <div
+                      data-testid="live-activities-eta-pill"
+                      className="rounded-2xl bg-white/15 border border-white/25 px-3.5 py-2 text-right shrink-0"
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E6F2EE]/80">
+                        Estimasi Tiba
+                      </p>
+                      <p className="font-mono tabular-nums text-sm font-bold text-white mt-0.5">
+                        {safeEta.shortLabel}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Brief Celebratory Banner when Courier Picks Up Order (Phase 2) */}
+                {livePhaseState.pickedUpBanner && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="relative z-10 rounded-2xl bg-emerald-400/20 border border-emerald-300/35 px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-emerald-100"
+                  >
+                    <Bike className="w-4 h-4 text-emerald-300 shrink-0" strokeWidth={2} />
+                    <span>{livePhaseState.pickedUpBanner}</span>
+                  </motion.div>
+                )}
+
+                {/* 4 Horizontal Apple Live Activities Steps + Flowing Shimmer Progress Bar */}
+                <div className="relative z-10 space-y-3">
+                  <div className="h-2 rounded-full bg-white/15 overflow-hidden">
+                    <motion.div
+                      initial={false}
+                      animate={{ width: `${livePhaseState.progressPercent}%` }}
+                      transition={{ type: 'spring', stiffness: 220, damping: 26 }}
+                      className={`h-full rounded-full bg-gradient-to-r from-[#E6F2EE] via-emerald-300 to-white ${
+                        livePhaseState.phase < 3 ? 'chescoffe-live-bar' : ''
+                      }`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {LIVE_ACTIVITY_STEPS.map((step) => {
+                      const isDone = livePhaseState.phase > step.phase;
+                      const isCurrent = livePhaseState.phase === step.phase;
+                      const StepIcon =
+                        step.phase === 0
+                          ? Coffee
+                          : step.phase === 1
+                            ? PackageCheck
+                            : step.phase === 2
+                              ? Bike
+                              : CheckCircle2;
+
+                      return (
+                        <div
+                          key={step.phase}
+                          className="flex flex-col items-center text-center gap-1.5"
+                        >
+                          <div
+                            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${
+                              isCurrent
+                                ? 'bg-white text-[#003D29] shadow-[0_6px_18px_rgba(255,255,255,0.35)] scale-105'
+                                : isDone
+                                  ? 'bg-emerald-400/30 border border-emerald-300/50 text-white'
+                                  : 'bg-white/10 border border-white/15 text-white/50'
+                            }`}
+                          >
+                            <StepIcon
+                              className={`w-4 h-4 ${
+                                isCurrent && step.phase === 0
+                                  ? 'animate-pulse'
+                                  : ''
+                              }`}
+                              strokeWidth={isCurrent ? 2.2 : 1.75}
+                            />
+                          </div>
+                          <span
+                            className={`text-[10px] sm:text-[11px] leading-tight ${
+                              isCurrent
+                                ? 'font-bold text-white'
+                                : isDone
+                                  ? 'font-semibold text-[#E6F2EE]'
+                                  : 'font-medium text-white/55'
+                            }`}
+                          >
+                            {order.fulfillment_type === 'pickup'
+                              ? step.pickupShortLabel
+                              : step.shortLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+            {/* LEFT COLUMN (5 cols on Desktop): Stepper, Proof Photo, Rating Card, Masked Summary */}
             <div className="lg:col-span-5 space-y-5 order-2 lg:order-1">
               {order.status === 'PERLU_CEK_ADMIN' && (
                 <div
@@ -986,6 +1195,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                       item.variant_label,
                       item.temperature,
                       item.sugar_level,
+                      item.ice_level,
                       ...(item.selected_addons ?? []).map((a) => a.label),
                     ].filter(Boolean);
 
@@ -1195,9 +1405,11 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
                   customerLng={order.delivery_lng}
                   isLiveActive={isCourierLive}
                   isCompleted={isCompleted}
+                  phase={livePhaseState?.phase ?? 0}
                   adminWhatsapp={adminWhatsapp}
                 />
               )}
+            </div>
             </div>
           </div>
         )}

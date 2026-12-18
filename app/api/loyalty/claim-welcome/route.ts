@@ -143,6 +143,19 @@ export async function POST(req: NextRequest) {
       });
 
       const nextStamps = Math.max(0, existingStamps) + LOYALTY_STARTER_STAMPS;
+      const nowIso = new Date().toISOString();
+      const welcomeEntry = {
+        id: `welcome_${uid}`,
+        delta: LOYALTY_STARTER_STAMPS,
+        reason: 'Bonus Daftar Member Baru',
+        orderCode: null,
+        actor: 'system',
+        createdAt: nowIso,
+      };
+      const existingHistory = Array.isArray(existingUserData?.stamp_history)
+        ? (existingUserData.stamp_history as unknown[])
+        : [];
+      const nextHistory = [welcomeEntry, ...existingHistory].slice(0, 50);
 
       if (userSnap.exists) {
         tx.update(userRef, {
@@ -150,6 +163,7 @@ export async function POST(req: NextRequest) {
           welcomeBonusClaimed: true,
           phone: normalizedPhone,
           emailVerified: true,
+          stamp_history: nextHistory,
           updatedAt: FieldValue.serverTimestamp(),
         });
       } else {
@@ -163,10 +177,16 @@ export async function POST(req: NextRequest) {
           stamps: LOYALTY_STARTER_STAMPS,
           welcomeBonusClaimed: true,
           phone: normalizedPhone,
+          stamp_history: nextHistory,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
+
+      tx.set(userRef.collection('stamp_history').doc(welcomeEntry.id), {
+        ...welcomeEntry,
+        createdAtServer: FieldValue.serverTimestamp(),
+      });
 
       return {
         stamps: nextStamps,

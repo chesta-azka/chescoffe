@@ -2,7 +2,13 @@ export type ProductCategory = 'Coffee' | 'Non-Coffee' | 'Literan';
 
 export type TemperatureOption = 'Ice' | 'Hot';
 
-export type SugarLevelOption = 'Normal' | 'Less Sugar' | 'No Sugar';
+export type SugarLevelOption =
+  | 'Normal Sugar'
+  | 'Less Sugar'
+  | 'No Sugar'
+  | 'Normal';
+
+export type IceLevelOption = 'Normal Ice' | 'Less Ice' | 'Pisah Es';
 
 export type ProductVariantId = 'cup' | '250ml' | '1liter';
 
@@ -68,6 +74,7 @@ export interface CartItem {
   base_price: number;
   temperature: TemperatureOption;
   sugar_level: SugarLevelOption;
+  ice_level?: IceLevelOption;
   selected_addons: ProductOption[];
   note: string;
   quantity: number;
@@ -76,9 +83,11 @@ export interface CartItem {
 }
 
 export type OrderStatus =
+  | 'PAID'
   | 'MENUNGGU'
   | 'DITERIMA'
   | 'DIBUAT'
+  | 'SIAP_ANTAR'
   | 'SIAP_DIAMBIL'
   | 'DITERIMA_KURIR'
   | 'KURIR_JALAN'
@@ -148,9 +157,74 @@ export interface Order {
   deliveryProofPhoto?: string | null;
   completedAt?: string | null;
   loyalty_stamp_awarded?: boolean;
+  gift?: GiftOrderMeta | null;
+  extra_crystal_ice?: boolean;
+  crystal_ice_fee?: number;
   notes?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface GiftOrderMeta {
+  isGift: boolean;
+  recipientName: string;
+  cupMessage: string;
+}
+
+export interface StampHistoryEntry {
+  id: string;
+  delta: number;
+  reason: string;
+  orderCode?: string | null;
+  actor?: string | null;
+  createdAt: string;
+}
+
+export type AuditLogCategory = 'ORDER' | 'ADMIN' | 'SECURITY';
+
+export interface AuditLogEntry {
+  id: string;
+  category: AuditLogCategory;
+  action: string;
+  actor: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface LivePresenceUser {
+  sessionId: string;
+  uid: string | null;
+  name: string;
+  isGuest: boolean;
+  currentPath: string;
+  lastActive: number;
+}
+
+export interface AdminCustomerOrderSummary {
+  orderCode: string;
+  createdAt: string;
+  grandTotal: number;
+  status: string;
+  itemSummary: string;
+  paymentMethod: string;
+}
+
+export interface AdminCustomerRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  photoURL: string | null;
+  stamps: number;
+  freeDrinksAvailable: number;
+  totalOrders: number;
+  totalSpent: number;
+  isBlacklisted: boolean;
+  lastSeenMs: number | null;
+  createdAt: string | null;
+  stampHistory: StampHistoryEntry[];
+  orders: AdminCustomerOrderSummary[];
 }
 
 export type VoucherType = 'FIXED' | 'PERCENT' | 'FREE_ONGKIR';
@@ -225,6 +299,9 @@ export interface UserLoyaltyProfile {
   savedLng?: number | null;
   photoURL?: string | null;
   emailVerified?: boolean;
+  isBlacklisted?: boolean;
+  lastSeenMs?: number | null;
+  stamp_history?: StampHistoryEntry[];
   createdAt?: string | null;
 }
 
@@ -250,4 +327,5 @@ export interface PromoBanner {
   createdAt?: string;
   updatedAt?: string;
 }
+
 

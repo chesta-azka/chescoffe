@@ -332,7 +332,7 @@ export function LandingClient() {
         </div>
 
         {isLoading && bestSellerProducts.length === 0 ? (
-          <div className="flex gap-4 overflow-x-auto no-scrollbar pt-8 pb-2 -mx-5 px-5">
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pt-12 pb-2 -mx-5 px-5">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
@@ -345,7 +345,7 @@ export function LandingClient() {
             variants={STAGGER_CONTAINER_VARIANTS}
             initial="hidden"
             animate="visible"
-            className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-10 pb-3 -mx-5 px-5"
+            className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory pt-12 pb-2 -mx-5 px-5"
           >
             {bestSellerProducts.map((product) => {
               const defaultVariant = getDefaultVariantForProduct(product);

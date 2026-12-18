@@ -12,7 +12,7 @@ export function DynamicToast() {
     <div
       aria-live="polite"
       aria-atomic="true"
-      className="fixed inset-x-0 top-3 z-[80] pointer-events-none flex justify-center px-4"
+      className="fixed inset-x-0 top-3 z-[60] pointer-events-none flex justify-center px-4"
     >
       <AnimatePresence mode="wait">
         {toast && (

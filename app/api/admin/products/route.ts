@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyAdminRequest } from '@/lib/verifyAdmin';
+import { logAuditEvent } from '@/lib/auditLog';
 import { isSafeImageUrl, slugifyProductName } from '@/lib/admin-utils';
 import { DEFAULT_ADDONS } from '@/lib/cart-utils';
 import { DEFAULT_PRODUCTS } from '@/lib/seed-data';
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const [productsSnap, secretsSnap] = await Promise.all([
-      adminDb.collection('products').orderBy('sort_order', 'asc').get(),
+      adminDb.collection('products').get(),
       adminDb.collection('product_secrets').get(),
     ]);
 
@@ -58,26 +59,28 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const adminProducts: AdminProduct[] = productsSnap.docs.map((docSnap) => {
-      const raw = docSnap.data() as Partial<Product>;
-      const cleanPublic = stripProductHpp({ ...raw, id: docSnap.id });
-      const secretHpp = secretsById.get(docSnap.id);
-      const fallbackHpp = buildDefaultHppMap(cleanPublic.variants ?? []);
-      const adminVariants: AdminProductVariant[] = (
-        cleanPublic.variants ?? []
-      ).map((v) => ({
-        ...v,
-        hpp:
-          secretHpp && typeof secretHpp[v.id] === 'number'
-            ? Number(secretHpp[v.id])
-            : fallbackHpp[v.id],
-      }));
+    const adminProducts: AdminProduct[] = productsSnap.docs
+      .map((docSnap) => {
+        const raw = docSnap.data() as Partial<Product>;
+        const cleanPublic = stripProductHpp({ ...raw, id: docSnap.id });
+        const secretHpp = secretsById.get(docSnap.id);
+        const fallbackHpp = buildDefaultHppMap(cleanPublic.variants ?? []);
+        const adminVariants: AdminProductVariant[] = (
+          cleanPublic.variants ?? []
+        ).map((v) => ({
+          ...v,
+          hpp:
+            secretHpp && typeof secretHpp[v.id] === 'number'
+              ? Number(secretHpp[v.id])
+              : fallbackHpp[v.id],
+        }));
 
-      return {
-        ...cleanPublic,
-        variants: adminVariants,
-      };
-    });
+        return {
+          ...cleanPublic,
+          variants: adminVariants,
+        };
+      })
+      .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
 
     return NextResponse.json(
       { products: adminProducts },
@@ -323,6 +326,13 @@ export async function POST(req: NextRequest) {
     });
 
     await batch.commit();
+
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'PRODUCT_CREATED',
+      actor: auth.admin.email,
+      metadata: { productId: docId, name, category, basePrice },
+    });
 
     return NextResponse.json({
       ok: true,

@@ -18,26 +18,71 @@ import {
   type Coordinates,
 } from '@/lib/shipping';
 
+import type { LiveActivityPhase } from '@/lib/tracking-phases';
+
 interface LiveTrackingMapCanvasProps {
   customerCoords: Coordinates;
   courierCoords: Coordinates | null;
   showCourierMarker?: boolean;
+  phase?: LiveActivityPhase;
   heightClassName?: string;
 }
 
-function createOutletMarkerEl(): HTMLDivElement {
+function createOutletMarkerEl(phase?: LiveActivityPhase): HTMLDivElement {
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'relative';
+  wrapper.style.width = '36px';
+  wrapper.style.height = '36px';
+  wrapper.style.display = 'flex';
+  wrapper.style.alignItems = 'center';
+  wrapper.style.justifyContent = 'center';
+
+  if (phase === 0) {
+    const ring1 = document.createElement('span');
+    ring1.className = 'chescoffe-radar-ring';
+    ring1.style.position = 'absolute';
+    ring1.style.inset = '-14px';
+    ring1.style.borderRadius = '9999px';
+    ring1.style.background = 'rgba(0, 61, 41, 0.24)';
+    ring1.style.border = '1.5px solid rgba(0, 61, 41, 0.45)';
+    wrapper.appendChild(ring1);
+
+    const ring2 = document.createElement('span');
+    ring2.className = 'chescoffe-radar-ring-delayed';
+    ring2.style.position = 'absolute';
+    ring2.style.inset = '-14px';
+    ring2.style.borderRadius = '9999px';
+    ring2.style.background = 'rgba(16, 185, 129, 0.16)';
+    ring2.style.border = '1.5px solid rgba(5, 150, 105, 0.35)';
+    wrapper.appendChild(ring2);
+  } else if (phase === 1) {
+    const readyRing = document.createElement('span');
+    readyRing.style.position = 'absolute';
+    readyRing.style.inset = '-7px';
+    readyRing.style.borderRadius = '14px';
+    readyRing.style.border = '2px dashed #003D29';
+    readyRing.style.background = 'rgba(230, 242, 238, 0.45)';
+    wrapper.appendChild(readyRing);
+  }
+
   const el = document.createElement('div');
+  el.style.position = 'relative';
+  el.style.zIndex = '2';
   el.style.width = '34px';
   el.style.height = '34px';
   el.style.borderRadius = '10px';
-  el.style.background = '#FFFFFF';
-  el.style.border = '2px solid #0A1410';
+  el.style.background = phase === 1 ? '#003D29' : '#FFFFFF';
+  el.style.border = phase === 1 ? '2px solid #FFFFFF' : '2px solid #0A1410';
   el.style.display = 'flex';
   el.style.alignItems = 'center';
   el.style.justifyContent = 'center';
-  el.style.boxShadow = '0 2px 6px rgba(17,24,39,0.14)';
-  el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></svg>`;
-  return el;
+  el.style.boxShadow = '0 3px 10px rgba(0,61,41,0.22)';
+  el.innerHTML =
+    phase === 1
+      ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
+      : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></svg>`;
+  wrapper.appendChild(el);
+  return wrapper;
 }
 
 function createCustomerMarkerEl(): HTMLDivElement {
@@ -75,6 +120,7 @@ function MapboxLiveTrackingCanvas({
   customerCoords,
   courierCoords,
   showCourierMarker = true,
+  phase = 0,
   heightClassName = 'h-[280px] lg:h-[460px]',
   onFallback,
 }: LiveTrackingMapCanvasProps & {
@@ -180,7 +226,10 @@ function MapboxLiveTrackingCanvas({
           map.fitBounds(bounds, { padding: 56, maxZoom: 16, duration: 500 });
         });
 
-        new mapboxgl.Marker({ element: createOutletMarkerEl(), anchor: 'center' })
+        new mapboxgl.Marker({
+          element: createOutletMarkerEl(phase),
+          anchor: 'center',
+        })
           .setLngLat([OUTLET_LNG, OUTLET_LAT])
           .addTo(map);
 
@@ -222,9 +271,9 @@ function MapboxLiveTrackingCanvas({
       mapRef.current?.remove();
       mapRef.current = null;
     };
-    // Mount Mapbox instance once per token & mode
+    // Mount Mapbox instance per token, courier mode, and visual phase
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, showCourierMarker]);
+  }, [token, showCourierMarker, phase]);
 
   useEffect(() => {
     if (customerMarkerRef.current) {
@@ -236,7 +285,23 @@ function MapboxLiveTrackingCanvas({
     if (courierMarkerRef.current && showCourierMarker) {
       courierMarkerRef.current.setLngLat([activeCourier.lng, activeCourier.lat]);
     }
-  }, [activeCourier.lat, activeCourier.lng, showCourierMarker]);
+    if (mapRef.current && showCourierMarker && phase === 2) {
+      mapRef.current.easeTo({
+        center: [
+          (activeCourier.lng + customerCoords.lng) / 2,
+          (activeCourier.lat + customerCoords.lat) / 2,
+        ],
+        duration: 750,
+      });
+    }
+  }, [
+    activeCourier.lat,
+    activeCourier.lng,
+    customerCoords.lat,
+    customerCoords.lng,
+    showCourierMarker,
+    phase,
+  ]);
 
   return (
     <div
@@ -303,21 +368,34 @@ function LeafletLiveTrackingCanvas({
   customerCoords,
   courierCoords,
   showCourierMarker = true,
+  phase = 0,
   heightClassName = 'h-[280px] lg:h-[460px]',
 }: LiveTrackingMapCanvasProps) {
   const outletIcon = useMemo(
     () =>
       L.divIcon({
         className: 'chescoffe-outlet-track-marker',
-        html: `<div style="width:34px;height:34px;border-radius:10px;background:#FFFFFF;border:2px solid #0A1410;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(17,24,39,0.14);">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>
-          </svg>
+        html: `<div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;">
+          ${
+            phase === 0
+              ? `<span class="chescoffe-radar-ring" style="position:absolute;inset:-14px;border-radius:9999px;background:rgba(0,61,41,0.22);border:1.5px solid rgba(0,61,41,0.45);"></span>
+                 <span class="chescoffe-radar-ring-delayed" style="position:absolute;inset:-14px;border-radius:9999px;background:rgba(16,185,129,0.16);border:1.5px solid rgba(5,150,105,0.35);"></span>`
+              : phase === 1
+                ? `<span style="position:absolute;inset:-7px;border-radius:14px;border:2px dashed #003D29;background:rgba(230,242,238,0.45);"></span>`
+                : ''
+          }
+          <div style="position:relative;z-index:2;width:34px;height:34px;border-radius:10px;background:${phase === 1 ? '#003D29' : '#FFFFFF'};border:2px solid ${phase === 1 ? '#FFFFFF' : '#0A1410'};display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,61,41,0.2);">
+            ${
+              phase === 1
+                ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
+                : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A1410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></svg>`
+            }
+          </div>
         </div>`,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17],
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
       }),
-    []
+    [phase]
   );
 
   const customerIcon = useMemo(

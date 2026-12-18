@@ -4,6 +4,8 @@ import {
   isEmailInAdminList,
   parseAdminEmailList,
 } from '@/lib/auth/admin-config';
+import { logAuditEvent } from '@/lib/auditLog';
+import { extractClientIp } from '@/lib/rateLimit';
 
 export interface VerifiedAdminContext {
   uid: string;
@@ -34,8 +36,16 @@ export async function verifyAdminRequest(
   req: NextRequest
 ): Promise<VerifyAdminResult> {
   const authHeader = req.headers.get('authorization');
+  const pathname = req.nextUrl?.pathname || '/api/admin';
+  const clientIp = extractClientIp(req);
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    void logAuditEvent({
+      category: 'SECURITY',
+      action: 'UNAUTHORIZED_ADMIN_ACCESS',
+      actor: clientIp,
+      metadata: { path: pathname, method: req.method, reason: 'missing_bearer' },
+    });
     return {
       ok: false,
       response: NextResponse.json(
@@ -47,6 +57,12 @@ export async function verifyAdminRequest(
 
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) {
+    void logAuditEvent({
+      category: 'SECURITY',
+      action: 'UNAUTHORIZED_ADMIN_ACCESS',
+      actor: clientIp,
+      metadata: { path: pathname, method: req.method, reason: 'empty_bearer' },
+    });
     return {
       ok: false,
       response: NextResponse.json(
@@ -76,6 +92,12 @@ export async function verifyAdminRequest(
       decoded.email_verified !== true ||
       !isEmailInAdminList(email, allowedEmails)
     ) {
+      void logAuditEvent({
+        category: 'SECURITY',
+        action: 'FORBIDDEN_ADMIN_ACCESS',
+        actor: email || decoded.uid || clientIp,
+        metadata: { path: pathname, method: req.method, ip: clientIp },
+      });
       return {
         ok: false,
         response: NextResponse.json(
@@ -94,6 +116,12 @@ export async function verifyAdminRequest(
       },
     };
   } catch {
+    void logAuditEvent({
+      category: 'SECURITY',
+      action: 'INVALID_ADMIN_TOKEN',
+      actor: clientIp,
+      metadata: { path: pathname, method: req.method },
+    });
     return {
       ok: false,
       response: NextResponse.json(

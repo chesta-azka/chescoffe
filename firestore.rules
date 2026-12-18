@@ -259,6 +259,7 @@ service cloud.firestore {
         data.delivery_fee is number && data.delivery_fee >= 0 && data.delivery_fee <= 1000000 &&
         data.grand_total is number && data.grand_total >= 0 && data.grand_total <= 50000000 &&
         data.status in [
+          'PAID',
           'MENUNGGU',
           'DITERIMA',
           'DIBUAT',
@@ -332,6 +333,7 @@ service cloud.firestore {
         data.order_code is string && data.order_code.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$') &&
         data.masked_customer_name is string && data.masked_customer_name.size() >= 1 && data.masked_customer_name.size() <= 100 &&
         data.status in [
+          'PAID',
           'MENUNGGU',
           'DITERIMA',
           'DIBUAT',
@@ -561,6 +563,11 @@ service cloud.firestore {
       allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminId));
       allow list: if false;
       allow write: if false;
+    }
+
+    // Collection: admin_fcm_tokens (Server-only FCM Web Push device tokens for admin lock-screen alerts)
+    match /admin_fcm_tokens/{tokenId} {
+      allow read, write: if false;
     }
   }
 }

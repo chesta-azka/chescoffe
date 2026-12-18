@@ -2,15 +2,20 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   Bell,
+  BellRing,
+  CheckCircle2,
   ClipboardList,
   Coffee,
   CupSoda,
+  ExternalLink,
   ImageIcon,
+  Loader2,
   LogOut,
+  MapPin,
   MessageSquareQuote,
+  Radio,
   Settings,
   Store,
   Ticket,
@@ -23,14 +28,20 @@ import {
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
-  Timestamp,
-  type DocumentData,
 } from 'firebase/firestore';
-import { db } from '@/lib/firebase/client';
+import { ref as rtdbRef, set as rtdbSet } from 'firebase/database';
+import { db, rtdb } from '@/lib/firebase/client';
 import { adminFetch } from '@/lib/adminFetch';
+import {
+  buildGoogleMapsNavigationLink,
+  COURIER_THROTTLE_MS,
+  roundCoordinate,
+  shouldEmitLocationUpdate,
+} from '@/lib/tracking';
 import { useAuth } from '@/context/AuthContext';
 import { useUI } from '@/context/UIContext';
 import { AdminGuard } from '@/components/AdminGuard';
@@ -55,16 +66,28 @@ import {
 import {
   computeTodaySummary,
   isIncomingOrderStatus,
-  isUrgentOrderStatus,
-  type AdminOrderItem,
+  mapRawOrderToAdminRecord,
   type AdminOrderRecord,
 } from '@/lib/admin-utils';
 import {
+  createInitialOrderAlertState,
+  detectNewAlertOrders,
+  type OrderAlertTrackerState,
+} from '@/lib/admin-alerts';
+import {
+  isOrderAudioUnlocked,
   loadAdminSoundEnabled,
   playNewOrderBeep,
   playUrgentOrderAlarm,
   saveAdminSoundEnabled,
+  unlockOrderAudio,
 } from '@/lib/audio';
+import {
+  getBrowserNotificationPermission,
+  getSavedAdminFcmToken,
+  registerAdminFcmPush,
+  subscribeForegroundAdminPush,
+} from '@/lib/fcm-client';
 import type {
   AdminProduct,
   AdminProductVariant,
@@ -113,107 +136,8 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
   },
 };
 
-function toEpochMs(value: unknown): number {
-  if (value instanceof Timestamp) return value.toMillis();
-  if (
-    value &&
-    typeof value === 'object' &&
-    'seconds' in value &&
-    typeof (value as { seconds: unknown }).seconds === 'number'
-  ) {
-    return (value as { seconds: number }).seconds * 1000;
-  }
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : Date.now();
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  return Date.now();
-}
-
-function mapFirestoreOrder(id: string, data: DocumentData): AdminOrderRecord {
-  const rawItems = Array.isArray(data.items_summary) ? data.items_summary : [];
-  const items: AdminOrderItem[] = rawItems.map((entry: Record<string, unknown>) => ({
-    product_id: String(entry.product_id ?? ''),
-    product_name: String(entry.product_name ?? 'Menu Chescoffe'),
-    variant_id:
-      entry.variant_id === 'cup' ||
-      entry.variant_id === '250ml' ||
-      entry.variant_id === '1liter'
-        ? entry.variant_id
-        : undefined,
-    variant_label:
-      typeof entry.variant_label === 'string' ? entry.variant_label : undefined,
-    temperature: String(entry.temperature ?? 'Ice'),
-    sugar_level: String(entry.sugar_level ?? 'Normal'),
-    selected_addons: Array.isArray(entry.selected_addons)
-      ? (entry.selected_addons as AdminOrderItem['selected_addons'])
-      : [],
-    note: typeof entry.note === 'string' ? entry.note : '',
-    quantity: Number(entry.quantity ?? 1),
-    unit_price: Number(entry.unit_price ?? 0),
-    line_total: Number(entry.line_total ?? 0),
-  }));
-
-  return {
-    id,
-    order_code: String(data.order_code ?? id),
-    user_id: typeof data.user_id === 'string' ? data.user_id : null,
-    customer_uid: String(data.customer_uid ?? 'guest'),
-    customer_name: String(data.customer_name ?? 'Pelanggan'),
-    customer_phone: String(data.customer_phone ?? ''),
-    customer_email:
-      typeof data.customer_email === 'string' ? data.customer_email : null,
-    is_member: Boolean(data.is_member),
-    fulfillment_type:
-      data.fulfillment_type === 'pickup' ? 'pickup' : 'delivery',
-    separate_ice: Boolean(data.separate_ice),
-    delivery_address: String(data.delivery_address ?? ''),
-    delivery_landmark:
-      typeof data.delivery_landmark === 'string'
-        ? data.delivery_landmark
-        : undefined,
-    delivery_lat:
-      typeof data.delivery_lat === 'number' ? data.delivery_lat : null,
-    delivery_lng:
-      typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
-    distance_km: typeof data.distance_km === 'number' ? data.distance_km : null,
-    item_count: Number(data.item_count ?? items.length),
-    subtotal: Number(data.subtotal ?? 0),
-    member_discount_rate: Number(data.member_discount_rate ?? 0),
-    member_discount_amount: Number(data.member_discount_amount ?? 0),
-    used_free_drink: Boolean(data.used_free_drink),
-    free_drink_discount_amount: Number(data.free_drink_discount_amount ?? 0),
-    voucher_code:
-      typeof data.voucher_code === 'string' ? data.voucher_code : null,
-    voucher_discount_amount: Number(data.voucher_discount_amount ?? 0),
-    first_buyer_promo_amount: Number(data.first_buyer_promo_amount ?? 0),
-    shipping_subsidy_amount: Number(data.shipping_subsidy_amount ?? 0),
-    delivery_fee: Number(data.delivery_fee ?? 0),
-    grand_total: Number(data.grand_total ?? 0),
-    totalHpp: typeof data.totalHpp === 'number' ? data.totalHpp : undefined,
-    totalSubsidy:
-      typeof data.totalSubsidy === 'number' ? data.totalSubsidy : undefined,
-    estimatedProfit:
-      typeof data.estimatedProfit === 'number'
-        ? data.estimatedProfit
-        : undefined,
-    status: (data.status as OrderStatus) ?? 'MENUNGGU',
-    payment_method: String(data.payment_method ?? 'qris'),
-    deliveryProofPhoto:
-      typeof data.deliveryProofPhoto === 'string'
-        ? data.deliveryProofPhoto
-        : null,
-    loyalty_stamp_awarded: Boolean(data.loyalty_stamp_awarded),
-    items_summary: items,
-    created_at_ms: toEpochMs(data.created_at),
-    updated_at_ms: toEpochMs(data.updated_at),
-  };
-}
-
 function AdminDashboardContent() {
-  const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, isAdmin, signOut } = useAuth();
   const { showToast } = useUI();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('orders');
@@ -233,10 +157,11 @@ function AdminDashboardContent() {
   );
 
   const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
-  const [ordersLoading, setOrdersLoading] = useState(Boolean(db));
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersRefreshing, setOrdersRefreshing] = useState(false);
 
   const [products, setProducts] = useState<AdminProduct[]>([]);
-  const [productsLoading, setProductsLoading] = useState(Boolean(db));
+  const [productsLoading, setProductsLoading] = useState(true);
 
   const [settings, setSettings] = useState<StoreSettings>(
     DEFAULT_STORE_SETTINGS
@@ -255,9 +180,14 @@ function AdminDashboardContent() {
   const [newOrderToast, setNewOrderToast] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const hasLoadedInitialOrdersRef = useRef(false);
-  const knownIncomingOrderIdsRef = useRef<Set<string>>(new Set());
-  const knownUrgentOrderIdsRef = useRef<Set<string>>(new Set());
+  const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [pushStatus, setPushStatus] = useState<
+    'idle' | 'loading' | 'active' | 'unsupported'
+  >('idle');
+
+  const alertTrackerRef = useRef<OrderAlertTrackerState>(
+    createInitialOrderAlertState()
+  );
   const soundEnabledRef = useRef(soundEnabled);
   const hppByProductRef = useRef<Map<string, Record<ProductVariantId, number>>>(
     new Map()
@@ -267,13 +197,94 @@ function AdminDashboardContent() {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  const fetchAdminHppMap = useCallback(async () => {
+  // Detect browser Web Audio unlock state & existing FCM push registration on mount
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setAudioUnlocked(isOrderAudioUnlocked());
+      const perm = getBrowserNotificationPermission();
+      if (perm === 'unsupported') {
+        setPushStatus('unsupported');
+      } else if (perm === 'granted' && getSavedAdminFcmToken()) {
+        setPushStatus('active');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Process incoming orders from BOTH onSnapshot AND API polling identically
+  const processIncomingOrders = useCallback(
+    (nextOrders: AdminOrderRecord[]) => {
+      const evaluation = detectNewAlertOrders(
+        alertTrackerRef.current,
+        nextOrders
+      );
+      alertTrackerRef.current = evaluation.nextState;
+
+      if (evaluation.newlyUrgent.length > 0) {
+        if (soundEnabledRef.current) {
+          playUrgentOrderAlarm();
+        }
+        const urgent = evaluation.newlyUrgent[0];
+        const msg = `URGENT: ${urgent.order_code} (${urgent.customer_name}) perlu pengecekan stok/refund!`;
+        setNewOrderToast(msg);
+        showToast(msg, 'error');
+      } else if (evaluation.newlyIncoming.length > 0) {
+        if (soundEnabledRef.current) {
+          playNewOrderBeep();
+        }
+        const newest = evaluation.newlyIncoming[0];
+        const msg = `Orderan baru masuk: ${newest.order_code} (${newest.customer_name})`;
+        setNewOrderToast(msg);
+        showToast(msg, 'success');
+      }
+
+      setOrders(nextOrders);
+      setOrdersLoading(false);
+    },
+    [showToast]
+  );
+
+  // Protected Admin SDK fetch for orders (100% immune to client Firestore Rules)
+  const fetchOrdersFromApi = useCallback(
+    async (showSpinner = false) => {
+      if (!user || !isAdmin) return;
+      if (showSpinner) setOrdersRefreshing(true);
+      try {
+        const data = await adminFetch<{ orders?: AdminOrderRecord[] }>(
+          '/api/admin/orders?limit=50',
+          { method: 'GET' }
+        );
+        if (Array.isArray(data.orders)) {
+          processIncomingOrders(data.orders);
+        } else {
+          setOrdersLoading(false);
+        }
+      } catch (err) {
+        console.warn('Admin API orders fetch warning:', err);
+        setOrdersLoading(false);
+      } finally {
+        if (showSpinner) setOrdersRefreshing(false);
+      }
+    },
+    [user, isAdmin, processIncomingOrders]
+  );
+
+  // Protected Admin SDK fetch for products + secret HPP map (always updates state)
+  const fetchAdminProducts = useCallback(async () => {
+    if (!user || !isAdmin) return;
     try {
       const data = await adminFetch<{ products?: AdminProduct[] }>(
         '/api/admin/products',
         { method: 'GET' }
       );
-      if (!Array.isArray(data.products)) return;
+      if (!Array.isArray(data.products)) {
+        setProductsLoading(false);
+        return;
+      }
 
       const nextMap = new Map<string, Record<ProductVariantId, number>>();
       for (const prod of data.products) {
@@ -286,26 +297,13 @@ function AdminDashboardContent() {
         nextMap.set(prod.id, hppRecord);
       }
       hppByProductRef.current = nextMap;
-
-      setProducts((prev) =>
-        prev.length > 0
-          ? prev.map((prod) => {
-              const secretHpp = nextMap.get(prod.id);
-              if (!secretHpp || !prod.variants) return prod;
-              return {
-                ...prod,
-                variants: prod.variants.map((v) => ({
-                  ...v,
-                  hpp: secretHpp[v.id] ?? v.hpp,
-                })),
-              };
-            })
-          : data.products!
-      );
-    } catch {
-      // Keep graceful fallback
+      setProducts(data.products);
+      setProductsLoading(false);
+    } catch (err) {
+      console.warn('Admin API products fetch warning:', err);
+      setProductsLoading(false);
     }
-  }, []);
+  }, [user, isAdmin]);
 
   const callAdminApi = useCallback(
     async <T = Record<string, unknown>>(
@@ -318,88 +316,85 @@ function AdminDashboardContent() {
     []
   );
 
-  // 1. Real-time Firestore listener for orders (created_at desc)
+  // 1. Hybrid Real-Time Orders Sync:
+  //    a) Immediate Admin SDK fetch via /api/admin/orders (guaranteed non-empty)
+  //    b) Live Firestore onSnapshot(orders, created_at desc, limit 50) ONLY when verified admin
+  //    c) Automatic 10-second polling fallback via /api/admin/orders if onSnapshot errors or db unavailable
   useEffect(() => {
+    if (!user || !isAdmin) return;
+
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const startPollingFallback = () => {
+      if (pollTimer || cancelled) return;
+      pollTimer = setInterval(() => {
+        if (!cancelled) {
+          void fetchOrdersFromApi(false);
+        }
+      }, 10000);
+    };
+
+    // Initial load via protected Admin SDK API
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        return fetchOrdersFromApi(false);
+      }
+    });
+
     if (!db) {
-      return;
+      startPollingFallback();
+      return () => {
+        cancelled = true;
+        if (pollTimer) clearInterval(pollTimer);
+      };
     }
 
     const ordersQuery = query(
       collection(db, 'orders'),
-      orderBy('created_at', 'desc')
+      orderBy('created_at', 'desc'),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(
       ordersQuery,
       (snapshot) => {
+        if (cancelled) return;
         const nextOrders = snapshot.docs.map((d) =>
-          mapFirestoreOrder(d.id, d.data())
+          mapRawOrderToAdminRecord(d.id, d.data() as Record<string, unknown>)
         );
-
-        const incomingIds = new Set(
-          nextOrders
-            .filter((o) => isIncomingOrderStatus(o.status))
-            .map((o) => o.order_code)
-        );
-        const urgentIds = new Set(
-          nextOrders
-            .filter((o) => isUrgentOrderStatus(o.status))
-            .map((o) => o.order_code)
-        );
-
-        if (hasLoadedInitialOrdersRef.current) {
-          const newlyUrgent = nextOrders.filter(
-            (o) =>
-              isUrgentOrderStatus(o.status) &&
-              !knownUrgentOrderIdsRef.current.has(o.order_code)
-          );
-          const newlyArrived = nextOrders.filter(
-            (o) =>
-              isIncomingOrderStatus(o.status) &&
-              !knownIncomingOrderIdsRef.current.has(o.order_code)
-          );
-
-          if (newlyUrgent.length > 0) {
-            if (soundEnabledRef.current) {
-              playUrgentOrderAlarm();
-            }
-            const urgent = newlyUrgent[0];
-            setNewOrderToast(
-              `URGENT: ${urgent.order_code} (${urgent.customer_name}) memerlukan pengecekan stok/refund!`
-            );
-          } else if (newlyArrived.length > 0) {
-            if (soundEnabledRef.current) {
-              playNewOrderBeep();
-            }
-            const newest = newlyArrived[0];
-            setNewOrderToast(
-              `Pesanan baru masuk: ${newest.order_code} (${newest.customer_name})`
-            );
-          }
-        } else {
-          hasLoadedInitialOrdersRef.current = true;
+        // Guard against empty snapshot if orders exist only with alternate timestamp field
+        if (nextOrders.length > 0 || alertTrackerRef.current.initialized) {
+          processIncomingOrders(nextOrders);
         }
-
-        knownIncomingOrderIdsRef.current = incomingIds;
-        knownUrgentOrderIdsRef.current = urgentIds;
-        setOrders(nextOrders);
-        setOrdersLoading(false);
       },
       (err) => {
-        console.error('Admin orders listener error:', err);
-        setOrdersLoading(false);
+        console.warn(
+          'Admin orders onSnapshot fallback to 10s API polling:',
+          err.message
+        );
+        if (!cancelled) {
+          void fetchOrdersFromApi(false);
+          startPollingFallback();
+        }
       }
     );
 
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [user, isAdmin, fetchOrdersFromApi, processIncomingOrders]);
 
-  // 2. Real-time Firestore listener for products + Admin HPP sync
+  // 2. Hybrid Products Sync: Admin SDK API initial fetch + live Firestore listener
   useEffect(() => {
+    if (!user || !isAdmin) return;
+
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (!cancelled) {
-        return fetchAdminHppMap();
+        return fetchAdminProducts();
       }
     });
 
@@ -417,6 +412,7 @@ function AdminDashboardContent() {
     const unsubscribe = onSnapshot(
       productsQuery,
       (snapshot) => {
+        if (cancelled) return;
         const list: AdminProduct[] = snapshot.docs.map((d) => {
           const data = d.data();
           const stock =
@@ -467,8 +463,10 @@ function AdminDashboardContent() {
         setProductsLoading(false);
       },
       (err) => {
-        console.error('Admin products listener error:', err);
-        setProductsLoading(false);
+        console.warn('Admin products onSnapshot fallback to API:', err.message);
+        if (!cancelled) {
+          void fetchAdminProducts();
+        }
       }
     );
 
@@ -476,7 +474,42 @@ function AdminDashboardContent() {
       cancelled = true;
       unsubscribe();
     };
-  }, [fetchAdminHppMap]);
+  }, [user, isAdmin, fetchAdminProducts]);
+
+  // 2b. Foreground FCM message listener (chime + Dynamic Island toast while /admin is open)
+  useEffect(() => {
+    if (!user || !isAdmin) return;
+    let unsubscribeFcm: (() => void) | null = null;
+    let cancelled = false;
+
+    void subscribeForegroundAdminPush((payload) => {
+      const title =
+        payload.notification?.title ||
+        payload.data?.title ||
+        'Orderan Baru Chescoffe!';
+      const body =
+        payload.notification?.body ||
+        payload.data?.body ||
+        'Ada pesanan baru masuk.';
+      if (soundEnabledRef.current) {
+        playNewOrderBeep();
+      }
+      setNewOrderToast(`${title} ${body}`);
+      showToast(`${title} ${body}`, 'success');
+      void fetchOrdersFromApi(false);
+    }).then((unsub) => {
+      if (cancelled) {
+        unsub();
+      } else {
+        unsubscribeFcm = unsub;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (unsubscribeFcm) unsubscribeFcm();
+    };
+  }, [user, isAdmin, showToast, fetchOrdersFromApi]);
 
   // 3. Real-time Firestore listener for store_settings/main
   useEffect(() => {
@@ -521,31 +554,218 @@ function AdminDashboardContent() {
     return () => clearInterval(timer);
   }, [soundEnabled, incomingWaitingCount]);
 
-  // Order status update handler via hardened Admin API route
+  // In-Admin Live GPS Broadcaster + Screen Wake Lock API state
+  const [activeGpsOrderCode, setActiveGpsOrderCode] = useState<string | null>(
+    null
+  );
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const gpsLastEmitRef = useRef<number | null>(null);
+  const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
+
+  const releaseWakeLock = useCallback(async () => {
+    const sentinel = wakeLockSentinelRef.current;
+    wakeLockSentinelRef.current = null;
+    setWakeLockActive(false);
+    if (sentinel) {
+      try {
+        await sentinel.release();
+      } catch {
+        // Ignore already-released Wake Lock sentinel
+      }
+    }
+  }, []);
+
+  const acquireWakeLock = useCallback(async (): Promise<boolean> => {
+    if (typeof navigator === 'undefined') return false;
+    const navWithWakeLock = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinel> };
+    };
+    if (!navWithWakeLock.wakeLock) {
+      setWakeLockActive(false);
+      return false;
+    }
+    try {
+      const sentinel = await navWithWakeLock.wakeLock.request('screen');
+      wakeLockSentinelRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener('release', () => {
+        if (wakeLockSentinelRef.current === sentinel) {
+          wakeLockSentinelRef.current = null;
+          setWakeLockActive(false);
+        }
+      });
+      return true;
+    } catch {
+      setWakeLockActive(false);
+      return false;
+    }
+  }, []);
+
+  const stopLiveGpsBroadcast = useCallback(() => {
+    if (
+      gpsWatchIdRef.current !== null &&
+      typeof navigator !== 'undefined' &&
+      navigator.geolocation
+    ) {
+      navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+      gpsWatchIdRef.current = null;
+    }
+    gpsLastEmitRef.current = null;
+    setActiveGpsOrderCode(null);
+    void releaseWakeLock();
+  }, [releaseWakeLock]);
+
+  const startLiveGpsBroadcast = useCallback(
+    async (orderCode: string) => {
+      stopLiveGpsBroadcast();
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        showToast(
+          'Browser tidak mendukung GPS. Gunakan halaman Mode Kurir.',
+          'info'
+        );
+        return;
+      }
+
+      setActiveGpsOrderCode(orderCode);
+      const locked = await acquireWakeLock();
+      showToast(
+        locked
+          ? `GPS Live aktif untuk #${orderCode} · Layar terkunci menyala`
+          : `GPS Live aktif untuk #${orderCode}`,
+        'success'
+      );
+
+      const watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const now = Date.now();
+          if (
+            !shouldEmitLocationUpdate(
+              gpsLastEmitRef.current,
+              now,
+              COURIER_THROTTLE_MS
+            )
+          ) {
+            return;
+          }
+          gpsLastEmitRef.current = now;
+          const lat = roundCoordinate(pos.coords.latitude, 5);
+          const lng = roundCoordinate(pos.coords.longitude, 5);
+          if (rtdb) {
+            void rtdbSet(rtdbRef(rtdb, `courier_locations/${orderCode}`), {
+              order_id: orderCode,
+              lat,
+              lng,
+              heading:
+                typeof pos.coords.heading === 'number' &&
+                Number.isFinite(pos.coords.heading)
+                  ? pos.coords.heading
+                  : null,
+              updatedAt: now,
+              updated_at: now,
+            }).catch(() => {
+              // Silent RTDB write retry on next GPS tick
+            });
+          }
+        },
+        () => {
+          // Non-blocking: admin can still navigate via Google Maps
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 3000,
+          timeout: 15000,
+        }
+      );
+
+      gpsWatchIdRef.current = watchId;
+    },
+    [acquireWakeLock, showToast, stopLiveGpsBroadcast]
+  );
+
+  // Re-acquire Wake Lock automatically when returning from Google Maps to /admin tab
+  useEffect(() => {
+    if (!activeGpsOrderCode) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !wakeLockSentinelRef.current) {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeGpsOrderCode, acquireWakeLock]);
+
+  // Ensure GPS watch + Wake Lock are always cleaned up on unmount
+  useEffect(() => {
+    return () => {
+      if (
+        gpsWatchIdRef.current !== null &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+      }
+      const sentinel = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+      }
+    };
+  }, []);
+
+  const activeGpsOrder = useMemo(
+    () =>
+      activeGpsOrderCode
+        ? orders.find((o) => o.order_code === activeGpsOrderCode) ?? null
+        : null,
+    [activeGpsOrderCode, orders]
+  );
+  const activeGpsMapsUrl = activeGpsOrder
+    ? buildGoogleMapsNavigationLink(
+        activeGpsOrder.delivery_lat,
+        activeGpsOrder.delivery_lng
+      )
+    : null;
+
+  // Atomic Order Status Update handler via POST /api/admin/orders/status (orders + public_tracking batch sync)
   const handleUpdateOrderStatus = async (
     orderCode: string,
     nextStatus: OrderStatus,
-    redirectToCourier = false
+    startLiveGps = false
   ) => {
+    if (updatingOrderId === orderCode) return;
     setActionError(null);
     setUpdatingOrderId(orderCode);
     try {
-      await callAdminApi(
-        `/api/admin/orders/${encodeURIComponent(orderCode)}/status`,
-        'PATCH',
-        { status: nextStatus }
-      );
+      await callAdminApi('/api/admin/orders/status', 'POST', {
+        orderId: orderCode,
+        orderCode,
+        status: nextStatus,
+      });
+      await fetchOrdersFromApi(false);
 
-      if (redirectToCourier) {
-        router.push(`/kurir/${encodeURIComponent(orderCode)}`);
+      if (nextStatus === 'KURIR_JALAN' && startLiveGps) {
+        await startLiveGpsBroadcast(orderCode);
+      } else {
+        if (nextStatus === 'SELESAI' && activeGpsOrderCode === orderCode) {
+          stopLiveGpsBroadcast();
+        }
+        showToast(
+          `Status pesanan ${orderCode} diperbarui ke ${nextStatus}.`,
+          'success'
+        );
       }
     } catch (err) {
       console.error('Update order status failed:', err);
-      setActionError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal memperbarui status pesanan. Pastikan akun Google admin sudah terverifikasi.'
-      );
+          : 'Gagal memperbarui status pesanan. Pastikan akun Google admin sudah terverifikasi.';
+      setActionError(msg);
+      showToast(msg, 'error');
     } finally {
       setUpdatingOrderId(null);
     }
@@ -562,16 +782,17 @@ function AdminDashboardContent() {
         orderCode: order.order_code,
         reason: `Blacklist COD dari pesanan ${order.order_code}`,
       });
-      setNewOrderToast(
-        `Blacklist COD aktif untuk ${order.customer_name} (+${order.customer_phone}).`
-      );
+      const msg = `Blacklist COD aktif untuk ${order.customer_name} (+${order.customer_phone}).`;
+      setNewOrderToast(msg);
+      showToast(msg, 'info');
     } catch (err) {
       console.error('Blacklist COD failed:', err);
-      setActionError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal menambahkan pembeli ke Blacklist COD.'
-      );
+          : 'Gagal menambahkan pembeli ke Blacklist COD.';
+      setActionError(msg);
+      showToast(msg, 'error');
     } finally {
       setBlacklistingOrderId(null);
     }
@@ -587,13 +808,19 @@ function AdminDashboardContent() {
         'PATCH',
         { is_available: !product.is_available }
       );
+      await fetchAdminProducts();
+      showToast(
+        `${product.name} ${!product.is_available ? 'tersedia kembali' : 'ditandai habis'}.`,
+        'info'
+      );
     } catch (err) {
       console.error('Toggle product availability failed:', err);
-      setActionError(
+      const msg =
         err instanceof Error
           ? err.message
-          : `Gagal mengubah ketersediaan ${product.name}.`
-      );
+          : `Gagal mengubah ketersediaan ${product.name}.`;
+      setActionError(msg);
+      showToast(msg, 'error');
     } finally {
       setTogglingProductId(null);
     }
@@ -609,13 +836,19 @@ function AdminDashboardContent() {
         'PATCH',
         { is_featured: !product.is_featured }
       );
+      await fetchAdminProducts();
+      showToast(
+        `${product.name} ${!product.is_featured ? 'ditampilkan di unggulan' : 'dihapus dari unggulan'}.`,
+        'info'
+      );
     } catch (err) {
       console.error('Toggle product featured failed:', err);
-      setActionError(
+      const msg =
         err instanceof Error
           ? err.message
-          : `Gagal mengubah status unggulan ${product.name}.`
-      );
+          : `Gagal mengubah status unggulan ${product.name}.`;
+      setActionError(msg);
+      showToast(msg, 'error');
     } finally {
       setTogglingFeaturedId(null);
     }
@@ -624,11 +857,29 @@ function AdminDashboardContent() {
   // Menu create / edit handler via Admin API route (persists variants & secret HPP)
   const handleSaveProduct = async (values: ProductFormValues) => {
     setActionError(null);
-    if (values.id) {
-      await callAdminApi(
-        `/api/admin/products/${encodeURIComponent(values.id)}`,
-        'PATCH',
-        {
+    try {
+      if (values.id) {
+        await callAdminApi(
+          `/api/admin/products/${encodeURIComponent(values.id)}`,
+          'PATCH',
+          {
+            name: values.name,
+            description: values.description,
+            category: values.category,
+            base_price: values.base_price,
+            stock: values.stock,
+            image_url: values.image_url,
+            images: values.images,
+            variants: values.variants,
+            is_available: values.is_available,
+            is_featured: values.is_featured,
+            sort_order: values.sort_order,
+          }
+        );
+        showToast(`Menu "${values.name}" berhasil diperbarui.`, 'success');
+      } else {
+        await callAdminApi('/api/admin/products', 'POST', {
+          id: values.slug,
           name: values.name,
           description: values.description,
           category: values.category,
@@ -640,27 +891,17 @@ function AdminDashboardContent() {
           is_available: values.is_available,
           is_featured: values.is_featured,
           sort_order: values.sort_order,
-        }
-      );
-      showToast(`Menu "${values.name}" berhasil diperbarui.`, 'success');
-    } else {
-      await callAdminApi('/api/admin/products', 'POST', {
-        id: values.slug,
-        name: values.name,
-        description: values.description,
-        category: values.category,
-        base_price: values.base_price,
-        stock: values.stock,
-        image_url: values.image_url,
-        images: values.images,
-        variants: values.variants,
-        is_available: values.is_available,
-        is_featured: values.is_featured,
-        sort_order: values.sort_order,
-      });
-      showToast(`Menu baru "${values.name}" berhasil ditambahkan.`, 'success');
+        });
+        showToast(`Menu baru "${values.name}" berhasil ditambahkan.`, 'success');
+      }
+      await fetchAdminProducts();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyimpan perubahan menu.';
+      setActionError(msg);
+      showToast(msg, 'error');
+      throw err;
     }
-    await fetchAdminHppMap();
   };
 
   // Menu delete handler via Admin API route
@@ -672,6 +913,7 @@ function AdminDashboardContent() {
         'DELETE'
       );
       hppByProductRef.current.delete(productId);
+      await fetchAdminProducts();
       showToast('Menu berhasil dihapus.', 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menghapus menu.';
@@ -686,7 +928,7 @@ function AdminDashboardContent() {
     setActionError(null);
     try {
       await callAdminApi('/api/admin/products', 'POST', { seedDefaults: true });
-      await fetchAdminHppMap();
+      await fetchAdminProducts();
       showToast('Katalog menu awal berhasil dimuat.', 'success');
     } catch (err) {
       const msg =
@@ -713,17 +955,50 @@ function AdminDashboardContent() {
     );
   };
 
-  const handleToggleSound = () => {
+  const handleUnlockAndTestAudio = async () => {
+    const unlocked = await unlockOrderAudio();
+    setAudioUnlocked(unlocked || isOrderAudioUnlocked());
+    playNewOrderBeep();
+    showToast('Suara notifikasi orderan aktif.', 'success');
+  };
+
+  const handleToggleSound = async () => {
     const next = !soundEnabled;
     saveAdminSoundEnabled(next);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('chescoffe:admin-sound-changed'));
     }
-    if (next) playNewOrderBeep();
+    if (next) {
+      const unlocked = await unlockOrderAudio();
+      setAudioUnlocked(unlocked || isOrderAudioUnlocked());
+      playNewOrderBeep();
+    }
   };
 
-  const handleTestSound = () => {
+  const handleTestSound = async () => {
+    const unlocked = await unlockOrderAudio();
+    setAudioUnlocked(unlocked || isOrderAudioUnlocked());
     playNewOrderBeep();
+  };
+
+  const handleEnableFcmPush = async () => {
+    if (pushStatus === 'loading') return;
+    setActionError(null);
+    setPushStatus('loading');
+    const result = await registerAdminFcmPush();
+    if (result.ok) {
+      setPushStatus('active');
+      showToast(
+        'Notifikasi HP (Layar Mati) aktif! Orderan baru akan berbunyi meski layar mati.',
+        'success'
+      );
+    } else {
+      setPushStatus('idle');
+      const errMsg =
+        result.error || 'Gagal mengaktifkan notifikasi HP (layar mati).';
+      setActionError(errMsg);
+      showToast(errMsg, 'error');
+    }
   };
 
   const currentTabMeta = TAB_META[activeTab];
@@ -937,13 +1212,39 @@ function AdminDashboardContent() {
             </button>
             <button
               type="button"
-              onClick={handleTestSound}
+              onClick={() => void handleTestSound()}
               title="Tes Suara Orderan"
               className="h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors shrink-0 cursor-pointer whitespace-nowrap"
             >
               Tes Suara
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleEnableFcmPush()}
+            disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
+            className={`w-full h-9 px-3 rounded-lg border text-xs font-medium transition-colors flex items-center justify-between gap-2 cursor-pointer disabled:opacity-60 ${
+              pushStatus === 'active'
+                ? 'bg-[#E6F2EE] border-[#003D29]/30 text-[#003D29]'
+                : 'bg-white border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/40'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              {pushStatus === 'loading' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
+              ) : pushStatus === 'active' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.5} />
+              ) : (
+                <BellRing className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.5} />
+              )}
+              <span className="truncate">
+                {pushStatus === 'active'
+                  ? 'Notif HP Aktif'
+                  : 'Aktifkan Notif HP (Layar Mati)'}
+              </span>
+            </span>
+          </button>
 
           <Link
             href="/"
@@ -1048,7 +1349,31 @@ function AdminDashboardContent() {
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={handleToggleSound}
+              onClick={() => void handleEnableFcmPush()}
+              disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
+              className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                pushStatus === 'active'
+                  ? 'bg-[#E6F2EE] border-[#003D29]/30 text-[#003D29]'
+                  : 'bg-[#003D29] border-[#003D29] text-white hover:bg-[#002B1D]'
+              }`}
+            >
+              {pushStatus === 'loading' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
+              ) : pushStatus === 'active' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+              ) : (
+                <BellRing className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+              )}
+              <span>
+                {pushStatus === 'active'
+                  ? 'Notif HP Aktif'
+                  : 'Aktifkan Notif HP (Layar Mati)'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleSound()}
               className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 soundEnabled
                   ? 'bg-[#E6F2EE] border-[#003D29]/25 text-[#003D29]'
@@ -1060,12 +1385,12 @@ function AdminDashboardContent() {
               ) : (
                 <VolumeX className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
               )}
-              <span>Suara Orderan: {soundEnabled ? 'ON' : 'OFF'}</span>
+              <span>Suara: {soundEnabled ? 'ON' : 'OFF'}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleTestSound}
+              onClick={() => void handleTestSound()}
               className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 hover:text-[#003D29] transition-colors cursor-pointer whitespace-nowrap"
             >
               Tes Suara
@@ -1112,6 +1437,64 @@ function AdminDashboardContent() {
 
         {/* Active Tab Workspace */}
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 lg:pb-10 space-y-5">
+          {/* Compact Audio Unlock & Lock-Screen Push Action Strip */}
+          {((soundEnabled && !audioUnlocked) || pushStatus !== 'active') && (
+            <div className="rounded-2xl bg-white border border-[#003D29]/20 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-[0_4px_16px_rgba(0,61,41,0.05)]">
+              {soundEnabled && !audioUnlocked ? (
+                <button
+                  type="button"
+                  onClick={() => void handleUnlockAndTestAudio()}
+                  className="flex items-center gap-2.5 text-left text-xs font-medium text-[#0A1410] hover:text-[#003D29] transition-colors cursor-pointer min-w-0"
+                >
+                  <span className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center shrink-0">
+                    <Volume2 className="w-4 h-4" strokeWidth={1.75} />
+                  </span>
+                  <span className="leading-snug">
+                    <strong className="font-semibold text-[#003D29]">
+                      Klik di sini untuk aktifkan suara notifikasi orderan
+                    </strong>
+                    <span className="block text-[11px] text-[#4B5563]">
+                      Browser mengunci audio otomatis sampai Anda klik 1 kali.
+                    </span>
+                  </span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 text-xs text-[#4B5563]">
+                  <BellRing className="w-4 h-4 text-[#003D29] shrink-0" strokeWidth={1.5} />
+                  <span>
+                    Aktifkan push notification agar orderan tetap berbunyi saat layar HP mati.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleTestSound()}
+                  className="h-9 px-3 rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 hover:text-[#003D29] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Tes Suara
+                </button>
+
+                {pushStatus !== 'active' && pushStatus !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleEnableFcmPush()}
+                    disabled={pushStatus === 'loading'}
+                    className="h-9 px-3.5 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    {pushStatus === 'loading' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                    ) : (
+                      <BellRing className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    )}
+                    <span>Aktifkan Notif HP (Layar Mati)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {actionError && (
             <div
               role="alert"
@@ -1129,14 +1512,68 @@ function AdminDashboardContent() {
             </div>
           )}
 
+          {/* Sticky Live GPS + Screen Wake Lock Active Banner */}
+          {activeGpsOrderCode && (
+            <div
+              role="status"
+              data-testid="admin-live-gps-banner"
+              className="rounded-2xl glass-forest text-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                  <Radio
+                    className="w-4 h-4 text-emerald-300 animate-pulse"
+                    strokeWidth={2}
+                  />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white leading-tight">
+                    GPS Live Aktif
+                    {wakeLockActive ? ' · Layar Terkunci Menyala' : ''}
+                  </p>
+                  <p className="text-[11px] text-[#E6F2EE]/85 font-mono tabular-nums truncate mt-0.5">
+                    Menyiarkan lokasi kurir untuk #{activeGpsOrderCode}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {activeGpsMapsUrl && (
+                  <a
+                    href={activeGpsMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-9 px-3.5 rounded-full bg-white text-[#003D29] hover:bg-[#E6F2EE] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5" strokeWidth={2} />
+                    <span>Buka Rute di Google Maps</span>
+                    <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={stopLiveGpsBroadcast}
+                  className="h-9 px-3 rounded-full bg-white/15 border border-white/25 text-white hover:bg-white/25 text-xs font-semibold cursor-pointer"
+                >
+                  Matikan GPS
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'orders' && (
             <AdminOrdersTab
               orders={orders}
               isLoading={ordersLoading}
+              isRefreshing={ordersRefreshing}
               updatingOrderId={updatingOrderId}
               blacklistingOrderId={blacklistingOrderId}
+              activeGpsOrderCode={activeGpsOrderCode}
+              wakeLockActive={wakeLockActive}
               onUpdateStatus={handleUpdateOrderStatus}
               onBlacklistCod={handleBlacklistCod}
+              onRefreshOrders={() => fetchOrdersFromApi(true)}
             />
           )}
 

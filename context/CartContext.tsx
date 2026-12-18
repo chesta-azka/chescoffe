@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import type {
   CartItem,
+  IceLevelOption,
   Product,
   ProductOption,
   ProductVariant,
@@ -34,6 +35,7 @@ export interface AddToCartPayload {
   variantId?: ProductVariantId;
   temperature: TemperatureOption;
   sugarLevel: SugarLevelOption;
+  iceLevel?: IceLevelOption;
   selectedAddons: ProductOption[];
   note: string;
   quantity?: number;

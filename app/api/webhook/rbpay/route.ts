@@ -12,6 +12,8 @@ import {
   getEffectiveStock,
 } from '@/lib/order-hardening';
 import { DEFAULT_PRODUCTS } from '@/lib/seed-data';
+import { sendAdminPush } from '@/lib/sendAdminPush';
+import { logAuditEvent } from '@/lib/auditLog';
 import type { Product } from '@/types';
 
 export const runtime = 'nodejs';
@@ -133,6 +135,16 @@ export async function POST(req: NextRequest) {
     extractStringField(parsed, ['ref_id', 'reference', 'transaction_id', 'id']);
 
   if (!isPaidWebhookStatus(paymentStatus)) {
+    void logAuditEvent({
+      category: 'ORDER',
+      action: 'QRIS_WEBHOOK_NON_PAID',
+      actor: 'rbpay_webhook',
+      metadata: {
+        orderCode,
+        paymentStatus: paymentStatus ?? 'UNKNOWN',
+        gatewayReference,
+      },
+    });
     return NextResponse.json(
       {
         received: true,
@@ -278,7 +290,20 @@ export async function POST(req: NextRequest) {
         { merge: true }
       );
 
-      return { kind: 'updated' as const, status: evaluation.nextStatus };
+      return {
+        kind: 'updated' as const,
+        status: evaluation.nextStatus,
+        grandTotal: Number(currentData?.grand_total ?? 0),
+        customerName:
+          typeof currentData?.customer_name === 'string'
+            ? currentData.customer_name
+            : '',
+        itemCount: Number(currentData?.item_count ?? 1),
+        fulfillmentType:
+          currentData?.fulfillment_type === 'pickup'
+            ? ('pickup' as const)
+            : ('delivery' as const),
+      };
     });
 
     if (txResult.kind === 'not_found') {
@@ -298,6 +323,20 @@ export async function POST(req: NextRequest) {
         },
         { status: 200 }
       );
+    }
+
+    // Fire-and-forget FCM lock-screen push to admin devices (never fails webhook response)
+    try {
+      await sendAdminPush({
+        orderCode,
+        grandTotal: txResult.grandTotal,
+        customerName: txResult.customerName,
+        paymentMethod: 'qris',
+        itemCount: txResult.itemCount,
+        fulfillmentType: txResult.fulfillmentType,
+      });
+    } catch (pushErr) {
+      console.warn('RBPay webhook admin push warning:', pushErr);
     }
 
     return NextResponse.json(

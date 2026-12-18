@@ -15,6 +15,8 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useUser } from '@/context/UserContext';
+import { useUI } from '@/context/UIContext';
 import {
   computeLoyaltyProgress,
   LOYALTY_STARTER_STAMPS,
@@ -34,14 +36,19 @@ interface LoyaltyCardProps {
 }
 
 export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
+  const { getIdToken } = useAuth();
   const {
     user,
-    userProfile,
-    authReady,
-    profileLoading,
+    profile: userProfile,
+    stamps: liveStamps,
+    freeDrinksAvailable: liveFreeDrinks,
+    welcomeClaimed,
+    phone: livePhone,
+    loading,
     isEmailVerified,
-    getIdToken,
-  } = useAuth();
+    applyProfilePatch,
+  } = useUser();
+  const { showToast } = useUI();
 
   const [phoneOverride, setPhoneOverride] = useState<string | null>(null);
   const [storedPhone, setStoredPhone] = useState('');
@@ -60,27 +67,15 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
   }, []);
 
   const claimPhone =
-    phoneOverride !== null
-      ? phoneOverride
-      : userProfile?.phone?.trim() || storedPhone;
+    phoneOverride !== null ? phoneOverride : livePhone || storedPhone;
 
-  const stamps = user
-    ? isEmailVerified
-      ? (userProfile?.stamps ?? 0)
-      : 0
-    : LOYALTY_STARTER_STAMPS;
-  const freeDrinksAvailable =
-    user && isEmailVerified ? (userProfile?.freeDrinksAvailable ?? 0) : 0;
-  const welcomeBonusClaimed = user
-    ? userProfile?.welcomeBonusClaimed === true
-    : true;
+  const stamps = user ? liveStamps : LOYALTY_STARTER_STAMPS;
+  const freeDrinksAvailable = user ? liveFreeDrinks : 0;
+  const welcomeBonusClaimed = user ? welcomeClaimed : true;
 
+  // Disappears immediately as soon as welcomeClaimed becomes true
   const showWelcomeClaimForm = Boolean(
-    user &&
-      isEmailVerified &&
-      userProfile &&
-      !userProfile.welcomeBonusClaimed &&
-      (userProfile.stamps ?? 0) === 0
+    user && isEmailVerified && !loading && !welcomeClaimed
   );
 
   const progress = useMemo(
@@ -147,10 +142,23 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
         return;
       }
 
+      const nextPhone = payload.phone || trimmedPhone;
+      const nextStamps =
+        typeof payload.stamps === 'number' && Number.isFinite(payload.stamps)
+          ? Math.max(LOYALTY_STARTER_STAMPS, Math.floor(payload.stamps))
+          : Math.max(LOYALTY_STARTER_STAMPS, liveStamps);
+
+      // Instant real-time sync across Home Header, Home LoyaltyCard, and /profile
+      applyProfilePatch({
+        stamps: nextStamps,
+        welcomeBonusClaimed: true,
+        phone: nextPhone,
+      });
+
       const existingGuest = loadGuestProfileFromStorage();
       saveGuestProfileToStorage({
         name: existingGuest?.name || userProfile?.displayName || '',
-        phone: payload.phone || trimmedPhone,
+        phone: nextPhone,
         address: existingGuest?.address || userProfile?.address || '',
         landmark: existingGuest?.landmark || userProfile?.landmark || '',
         lat: existingGuest?.lat ?? null,
@@ -158,6 +166,7 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
       });
 
       setClaimSuccess('2 Stempel Awal Gratis berhasil diklaim ke akunmu!');
+      showToast('2 Stempel Awal Gratis berhasil diklaim!', 'success');
     } catch {
       setClaimError('Jaringan terputus. Cek koneksi internet Anda lalu coba lagi.');
     } finally {
@@ -165,7 +174,7 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
     }
   };
 
-  if (!authReady || profileLoading) {
+  if (loading) {
     return <LoyaltyCardSkeleton />;
   }
 
@@ -211,7 +220,7 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
         <div className="space-y-2.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
             <p className="text-sm font-semibold text-[#0A1410]">
-              {!authReady || profileLoading
+              {loading
                 ? 'Memuat progres stempel loyalitas...'
                 : progress.progressText}
             </p>

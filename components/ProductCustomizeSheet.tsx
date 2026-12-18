@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  IceLevelOption,
   Product,
   ProductOption,
   ProductVariant,
@@ -24,10 +25,15 @@ import type {
 import { useUI } from '@/context/UIContext';
 import {
   calculateUnitPrice,
-  DEFAULT_ADDONS,
   formatPriceDelta,
   formatRupiah,
 } from '@/lib/cart-utils';
+import {
+  ICE_LEVEL_OPTIONS,
+  normalizeSugarLevel,
+  PAID_ADDONS,
+  SUGAR_LEVEL_OPTIONS,
+} from '@/lib/addons';
 import {
   calculateDiscountPercent,
   getDefaultVariantForProduct,
@@ -46,6 +52,7 @@ interface ProductCustomizeSheetProps {
     variant?: ProductVariant;
     temperature: TemperatureOption;
     sugarLevel: SugarLevelOption;
+    iceLevel?: IceLevelOption;
     selectedAddons: ProductOption[];
     note: string;
     quantity: number;
@@ -53,7 +60,6 @@ interface ProductCustomizeSheetProps {
 }
 
 const TEMPERATURES: TemperatureOption[] = ['Ice', 'Hot'];
-const SUGAR_LEVELS: SugarLevelOption[] = ['Normal', 'Less Sugar', 'No Sugar'];
 
 export function ProductCustomizeSheet({
   product,
@@ -120,9 +126,10 @@ function ProductCustomizeForm({
   const [temperature, setTemperature] = useState<TemperatureOption>(
     () => product.allowed_temperatures?.[0] ?? 'Ice'
   );
-  const [sugarLevel, setSugarLevel] = useState<SugarLevelOption>(
-    () => product.allowed_sugar_levels?.[0] ?? 'Normal'
+  const [sugarLevel, setSugarLevel] = useState<SugarLevelOption>(() =>
+    normalizeSugarLevel(product.allowed_sugar_levels?.[0] ?? 'Normal Sugar')
   );
+  const [iceLevel, setIceLevel] = useState<IceLevelOption>('Normal Ice');
   const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -144,9 +151,13 @@ function ProductCustomizeForm({
   );
   const clampedQty = Math.min(quantity, maxStock);
 
-  const availableAddons = useMemo<ProductOption[]>(() => {
-    return product.addons?.length ? product.addons : DEFAULT_ADDONS;
-  }, [product]);
+  const showIceSelector =
+    selectedVariant.id === 'cup' && temperature === 'Ice';
+
+  const availableAddons = useMemo<ProductOption[]>(
+    () => PAID_ADDONS.map((addon) => ({ ...addon })),
+    []
+  );
 
   const selectedAddons = useMemo(
     () =>
@@ -208,6 +219,7 @@ function ProductCustomizeForm({
       variant: selectedVariant,
       temperature,
       sugarLevel,
+      iceLevel: showIceSelector ? iceLevel : undefined,
       selectedAddons,
       note,
       quantity: clampedQty,
@@ -504,18 +516,18 @@ function ProductCustomizeForm({
               </div>
             </fieldset>
 
-            {/* Sugar Level Pills */}
+            {/* Sugar Level Pills (Gratis) */}
             <fieldset>
               <div className="flex items-baseline justify-between mb-2">
                 <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
-                  Tingkat Gula
+                  Level Gula
                 </legend>
-                <span className="text-[11px] font-medium text-[#4B5563]">
-                  Pilih 1
+                <span className="text-[11px] font-medium text-[#003D29]">
+                  Gratis · Pilih 1
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {SUGAR_LEVELS.map((level) => {
+                {SUGAR_LEVEL_OPTIONS.map((level) => {
                   const isSelected = sugarLevel === level;
                   return (
                     <button
@@ -523,9 +535,10 @@ function ProductCustomizeForm({
                       type="button"
                       onClick={() => setSugarLevel(level)}
                       aria-pressed={isSelected}
+                      data-testid={`sugar-pill-${level.toLowerCase().replace(/\s+/g, '-')}`}
                       className={`h-10 px-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all active:scale-[0.97] border cursor-pointer ${
                         isSelected
-                          ? 'bg-[#003D29] text-white border-[#003D29]'
+                          ? 'bg-[#003D29] text-white border-[#003D29] shadow-[0_6px_14px_rgba(0,61,41,0.18)]'
                           : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
                       }`}
                     >
@@ -536,13 +549,50 @@ function ProductCustomizeForm({
               </div>
             </fieldset>
 
-            {/* Optional Addons */}
+            {/* Ice Level Pills (Gratis · Khusus Varian Cup Dingin) */}
+            {showIceSelector && (
+              <fieldset>
+                <div className="flex items-baseline justify-between mb-2">
+                  <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
+                    Level Es
+                  </legend>
+                  <span className="text-[11px] font-medium text-[#003D29]">
+                    Gratis · Khusus Cup
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {ICE_LEVEL_OPTIONS.map((level) => {
+                    const isSelected = iceLevel === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => setIceLevel(level)}
+                        aria-pressed={isSelected}
+                        data-testid={`ice-pill-${level.toLowerCase().replace(/\s+/g, '-')}`}
+                        className={`h-10 px-2 rounded-full text-xs font-semibold whitespace-nowrap transition-all active:scale-[0.97] border cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#003D29] text-white border-[#003D29] shadow-[0_6px_14px_rgba(0,61,41,0.18)]'
+                            : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
+                        }`}
+                      >
+                        {level}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+
+            {/* 1-Click Paid Add-Ons (Multi-Select · Server-Validated) */}
             <fieldset>
               <div className="flex items-baseline justify-between mb-2">
                 <legend className="text-[13px] font-bold tracking-[-0.01em] text-[#0A1410]">
-                  Tambahan
+                  Add-On 1-Klik
                 </legend>
-                <span className="text-[11px] text-[#4B5563]">Opsional</span>
+                <span className="text-[11px] text-[#4B5563]">
+                  Opsional · Bisa pilih lebih dari 1
+                </span>
               </div>
               <div className="bg-[#F5F7F6] border border-black/5 rounded-2xl divide-y divide-black/5 overflow-hidden">
                 {availableAddons.map((addon) => {
@@ -553,8 +603,13 @@ function ProductCustomizeForm({
                       type="button"
                       role="checkbox"
                       aria-checked={isChecked}
+                      data-testid={`addon-option-${addon.id}`}
                       onClick={() => toggleAddon(addon.id)}
-                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#E6F2EE]/45 transition-colors cursor-pointer"
+                      className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                        isChecked
+                          ? 'bg-[#E6F2EE]/70'
+                          : 'hover:bg-[#E6F2EE]/40'
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -568,11 +623,15 @@ function ProductCustomizeForm({
                             <Check className="w-3 h-3" strokeWidth={2.5} />
                           )}
                         </span>
-                        <span className="text-[13px] font-medium text-[#0A1410]">
+                        <span className="text-[13px] font-semibold text-[#0A1410]">
                           {addon.label}
                         </span>
                       </div>
-                      <span className="font-mono tabular-nums text-xs text-[#4B5563] shrink-0">
+                      <span
+                        className={`font-mono tabular-nums text-xs font-semibold shrink-0 ${
+                          isChecked ? 'text-[#003D29]' : 'text-[#4B5563]'
+                        }`}
+                      >
                         {formatPriceDelta(addon.price_delta)}
                       </span>
                     </button>

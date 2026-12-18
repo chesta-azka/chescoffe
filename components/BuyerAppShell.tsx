@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ShieldCheck, Star } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useUser } from '@/context/UserContext';
+import { useUserPresence } from '@/hooks/useUserPresence';
 import {
   buildDiceBearAvatarUrl,
   generateForestGreenSvgAvatar,
@@ -56,11 +58,13 @@ export function BuyerAppShell({
   children,
 }: BuyerAppShellProps) {
   const router = useRouter();
-  const { user, userProfile, isAdmin } = useAuth();
+  const { isAdmin } = useAuth();
+  const { user, profile: userProfile, stamps } = useUser();
+  useUserPresence();
 
   // Read device local hour ONLY inside useEffect to avoid hydration mismatch
   const [localHour, setLocalHour] = useState<number | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -83,18 +87,15 @@ export function BuyerAppShell({
         ? `Halo, ${firstName}`
         : 'Halo, Coffee Lovers!';
 
-  const stampsCount = user
-    ? Math.min(10, Math.max(0, userProfile?.stamps ?? 0))
-    : 2;
+  const stampsCount = user ? Math.min(10, Math.max(0, stamps)) : 2;
   const stampHref = user ? '/#loyalty-card' : '/login?tab=register';
   const avatarSeed = rawName || user?.email || 'chescoffe-guest';
   const fallbackSvg = generateForestGreenSvgAvatar(avatarSeed);
+  const candidateAvatar = userProfile?.photoURL
+    ? optimizeCloudinaryUrl(userProfile.photoURL)
+    : buildDiceBearAvatarUrl(avatarSeed);
   const resolvedAvatar =
-    !avatarFailed && userProfile?.photoURL
-      ? optimizeCloudinaryUrl(userProfile.photoURL)
-      : !avatarFailed
-        ? buildDiceBearAvatarUrl(avatarSeed)
-        : fallbackSvg;
+    failedAvatarSrc === candidateAvatar ? fallbackSvg : candidateAvatar;
 
   const containerMaxWidth =
     desktopWidth === 'wide' ? 'max-w-6xl' : 'max-w-2xl';
@@ -132,7 +133,7 @@ export function BuyerAppShell({
           data-testid={
             mode === 'home' ? 'personal-home-header' : 'buyer-subpage-header'
           }
-          className="sticky top-0 z-40 h-14 px-4 sm:px-5 glass-light border-t-0 border-x-0 rounded-none flex items-center justify-between gap-3"
+          className="sticky top-0 z-30 h-14 px-4 sm:px-5 glass-light border-t-0 border-x-0 rounded-none flex items-center justify-between gap-3"
         >
           {mode === 'home' ? (
             <>
@@ -205,7 +206,7 @@ export function BuyerAppShell({
                     src={resolvedAvatar}
                     alt={firstName ? `Avatar ${firstName}` : 'Profil Chescoffe'}
                     decoding="async"
-                    onError={() => setAvatarFailed(true)}
+                    onError={() => setFailedAvatarSrc(candidateAvatar)}
                     className="w-full h-full object-cover"
                   />
                 </Link>
@@ -247,7 +248,7 @@ export function BuyerAppShell({
 
         {/* Standardized Airy App Body */}
         <main
-          className={`flex-1 w-full px-5 pt-5 space-y-6 ${bottomPaddingClass}`}
+          className={`relative z-0 flex-1 w-full px-5 pt-5 space-y-6 ${bottomPaddingClass}`}
         >
           {children}
         </main>

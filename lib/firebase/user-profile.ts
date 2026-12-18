@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { updateProfile, type User } from 'firebase/auth';
 import { db } from '@/lib/firebase/client';
 import {
@@ -15,17 +9,15 @@ import {
   normalizeLoyaltyProfile,
 } from '@/lib/loyalty';
 import { sanitizeTextInput } from '@/lib/security';
-import {
-  sanitizeAddressDetail,
-  type AddressDetail,
-} from '@/lib/address';
+import { sanitizeAddressDetail, type AddressDetail } from '@/lib/address';
 import { isSafeProfilePhotoUrl } from '@/lib/avatar';
 import type { UserLoyaltyProfile } from '@/types';
 
 /**
- * Ensures `users/{uid}` exists in Firestore on first login or registration.
- * Initializes `stamps: 0` and `welcomeBonusClaimed: false`; the 2-stamp bonus
- * is awarded strictly server-side via `/api/loyalty/claim-welcome`.
+ * Fetches or initializes `users/{uid}` via the authenticated server endpoint
+ * (`GET /api/profile/update`, powered by `firebase-admin`), with a read-only
+ * client Firestore fallback if offline. Never performs direct browser writes
+ * to `users/{uid}` so strict Firestore security rules are never tripped.
  */
 export async function ensureUserLoyaltyProfile(
   firebaseUser: User,
@@ -38,70 +30,62 @@ export async function ensureUserLoyaltyProfile(
     emailVerified: verified,
   });
 
-  if (!db) {
-    return {
-      uid: firebaseUser.uid,
-      ...initialData,
-      phone: '',
-      address: '',
-      landmark: '',
-      photoURL: firebaseUser.photoURL || null,
-      createdAt: new Date().toISOString(),
-    };
-  }
-
-  const userRef = doc(db, 'users', firebaseUser.uid);
-
+  // 1. Primary path: server-verified profile hydration via firebase-admin
   try {
-    const existingSnap = await getDoc(userRef);
-    if (existingSnap.exists()) {
-      const existingData = existingSnap.data() as Record<string, unknown>;
-
-      return normalizeLoyaltyProfile(firebaseUser.uid, existingData, {
-        email: firebaseUser.email,
-        displayName: overrideDisplayName || firebaseUser.displayName,
-        emailVerified: verified,
-        photoURL: firebaseUser.photoURL,
+    const idToken = await firebaseUser.getIdToken();
+    if (idToken) {
+      const res = await fetch('/api/profile/update', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+        cache: 'no-store',
       });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          profile?: UserLoyaltyProfile;
+        };
+        if (data.ok && data.profile) {
+          return data.profile;
+        }
+      }
     }
-
-    await setDoc(userRef, {
-      email: initialData.email,
-      displayName: initialData.displayName,
-      stamps: 0,
-      freeDrinksAvailable: 0,
-      welcomeBonusClaimed: false,
-      emailVerified: verified,
-      ...(firebaseUser.photoURL && isSafeProfilePhotoUrl(firebaseUser.photoURL)
-        ? { photoURL: firebaseUser.photoURL }
-        : {}),
-      createdAt: serverTimestamp(),
-    });
-
-    return {
-      uid: firebaseUser.uid,
-      ...initialData,
-      phone: '',
-      address: '',
-      landmark: '',
-      photoURL: firebaseUser.photoURL || null,
-      createdAt: new Date().toISOString(),
-    };
-  } catch (error) {
-    console.warn(
-      'User loyalty profile Firestore sync fallback:',
-      error instanceof Error ? error.message : String(error)
-    );
-    return {
-      uid: firebaseUser.uid,
-      ...initialData,
-      phone: '',
-      address: '',
-      landmark: '',
-      photoURL: firebaseUser.photoURL || null,
-      createdAt: null,
-    };
+  } catch {
+    // Graceful fallback below
   }
+
+  // 2. Fallback read-only Firestore check
+  if (db) {
+    try {
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      const existingSnap = await getDoc(userRef);
+      if (existingSnap.exists()) {
+        return normalizeLoyaltyProfile(
+          firebaseUser.uid,
+          existingSnap.data() as Record<string, unknown>,
+          {
+            email: firebaseUser.email,
+            displayName: overrideDisplayName || firebaseUser.displayName,
+            emailVerified: verified,
+            photoURL: firebaseUser.photoURL,
+          }
+        );
+      }
+    } catch {
+      // Fall through to safe local defaults
+    }
+  }
+
+  return {
+    uid: firebaseUser.uid,
+    ...initialData,
+    phone: '',
+    address: '',
+    landmark: '',
+    photoURL: firebaseUser.photoURL || null,
+    createdAt: null,
+  };
 }
 
 export interface ProfileUpdateInput {
@@ -115,6 +99,11 @@ export interface ProfileUpdateInput {
   photoURL?: string | null;
 }
 
+/**
+ * Saves buyer-editable profile fields 100% through `POST /api/profile/update`
+ * using `Authorization: Bearer <idToken>`. Never touches `stamps`,
+ * `freeDrinksAvailable`, `welcomeBonusClaimed`, or `isBlacklisted`.
+ */
 export async function updateUserProfileInFirestore(
   firebaseUser: User,
   input: ProfileUpdateInput
@@ -131,70 +120,82 @@ export async function updateUserProfileInFirestore(
     Number.isFinite(input.savedLat) &&
     input.savedLat >= -90 &&
     input.savedLat <= 90
-      ? input.savedLat
+      ? Number(input.savedLat.toFixed(6))
       : null;
   const safeLng =
     typeof input.savedLng === 'number' &&
     Number.isFinite(input.savedLng) &&
     input.savedLng >= -180 &&
     input.savedLng <= 180
-      ? input.savedLng
+      ? Number(input.savedLng.toFixed(6))
       : null;
   const safePhoto = isSafeProfilePhotoUrl(input.photoURL)
     ? input.photoURL.trim()
     : null;
 
-  // Firebase Auth photoURL field supports short HTTPS URLs (<2KB), whereas data URLs are stored in Firestore.
+  const idToken = await firebaseUser.getIdToken(true);
+  if (!idToken) {
+    throw new Error('Sesi login belum siap. Silakan masuk kembali.');
+  }
+
+  const requestBody: Record<string, unknown> = {
+    displayName: cleanName,
+    phone: cleanPhone,
+    address: cleanAddress,
+    landmark: cleanLandmark,
+  };
+
+  if (cleanDetail) {
+    requestBody.addressDetail = cleanDetail;
+  }
+  if (input.savedLat !== undefined) {
+    requestBody.savedLat = safeLat;
+  }
+  if (input.savedLng !== undefined) {
+    requestBody.savedLng = safeLng;
+  }
+  if (input.photoURL !== undefined) {
+    requestBody.photoURL = safePhoto;
+  }
+
+  const res = await fetch('/api/profile/update', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(requestBody),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    profile?: UserLoyaltyProfile;
+    error?: string;
+  };
+
+  if (!res.ok || !payload.ok || !payload.profile) {
+    throw new Error(
+      payload.error || 'Gagal menyimpan profil. Silakan coba lagi.'
+    );
+  }
+
+  // Sync Firebase Auth display metadata cleanly in the background
   try {
     const authUpdate: { displayName?: string; photoURL?: string } = {};
     if (cleanName) authUpdate.displayName = cleanName;
-    if (safePhoto && safePhoto.startsWith('https://') && safePhoto.length <= 1800) {
+    if (
+      safePhoto &&
+      safePhoto.startsWith('https://') &&
+      safePhoto.length <= 1800
+    ) {
       authUpdate.photoURL = safePhoto;
     }
     if (Object.keys(authUpdate).length > 0) {
       await updateProfile(firebaseUser, authUpdate).catch(() => {});
     }
   } catch {
-    // Ignore Auth metadata update failure
+    // Non-blocking auth metadata sync
   }
 
-  const verified = isFirebaseUserEmailVerified(firebaseUser);
-  const existingProfile = await ensureUserLoyaltyProfile(firebaseUser, cleanName);
-
-  if (db) {
-    const userRef = doc(db, 'users', firebaseUser.uid);
-    const updatePayload: Record<string, unknown> = {
-      displayName: cleanName || existingProfile.displayName,
-      phone: cleanPhone,
-      address: cleanAddress,
-      landmark: cleanLandmark,
-      emailVerified: verified,
-    };
-    if (cleanDetail) {
-      updatePayload.addressDetail = cleanDetail;
-    }
-    if (input.savedLat !== undefined) {
-      updatePayload.savedLat = safeLat;
-    }
-    if (input.savedLng !== undefined) {
-      updatePayload.savedLng = safeLng;
-    }
-    if (input.photoURL !== undefined) {
-      updatePayload.photoURL = safePhoto;
-    }
-    await updateDoc(userRef, updatePayload);
-  }
-
-  return {
-    ...existingProfile,
-    displayName: cleanName || existingProfile.displayName,
-    phone: cleanPhone,
-    address: cleanAddress,
-    landmark: cleanLandmark,
-    addressDetail: cleanDetail ?? existingProfile.addressDetail,
-    savedLat: input.savedLat !== undefined ? safeLat : existingProfile.savedLat,
-    savedLng: input.savedLng !== undefined ? safeLng : existingProfile.savedLng,
-    photoURL: input.photoURL !== undefined ? safePhoto : existingProfile.photoURL,
-    emailVerified: verified,
-  };
+  return payload.profile;
 }

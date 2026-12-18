@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useUser } from '@/context/UserContext';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
 import { LOYALTY_TARGET_STAMPS } from '@/lib/loyalty';
@@ -43,8 +44,14 @@ interface NavbarProps {
 
 export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
   const pathname = usePathname();
-  const { user, userProfile, authReady, isEmailVerified, isAdmin, signOut } =
-    useAuth();
+  const { authReady, isAdmin } = useAuth();
+  const {
+    user,
+    profile: userProfile,
+    stamps: currentStamps,
+    isEmailVerified,
+    logout: signOut,
+  } = useUser();
   const { itemCount, isHydrated } = useCart();
   const { openCart, openTrackModal } = useUI();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -104,7 +111,6 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
     user?.email?.split('@')[0] ??
     'Member';
 
-  const currentStamps = isEmailVerified ? (userProfile?.stamps ?? 0) : 0;
   const avatarSrc = userProfile?.photoURL || user?.photoURL || null;
 
   const navLinkClass = (active: boolean) =>

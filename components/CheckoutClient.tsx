@@ -70,7 +70,9 @@ import {
 } from '@/lib/order-history';
 import { useUI } from '@/context/UIContext';
 import { EMPTY_ADDRESS_DETAIL } from '@/lib/address';
+import { generateAndDownloadQrisCard } from '@/lib/generateQrisCard';
 import { BuyerAppShell } from '@/components/BuyerAppShell';
+import { FreeShippingProgressBar } from '@/components/FreeShippingProgressBar';
 import { Footer } from '@/components/Footer';
 import { MotionButton, MotionLink } from '@/components/ui/MotionButton';
 import { SkeletonBlock } from '@/components/ui/SkeletonShimmer';
@@ -219,6 +221,7 @@ export function CheckoutClient() {
     'Mengecek status pembayaran otomatis setiap 4 detik...'
   );
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
+  const [isDownloadingQris, setIsDownloadingQris] = useState(false);
 
   const handleAddressChange = useCallback((next: AddressPickerState) => {
     setAddressState(next);
@@ -631,15 +634,37 @@ export function CheckoutClient() {
     }
   };
 
-  const handleDownloadQris = () => {
-    const src = checkoutResult?.payment?.qris_image_url;
-    if (!src || !checkoutResult) return;
-    const link = document.createElement('a');
-    link.href = src;
-    link.download = `QRIS-Chescoffe-${checkoutResult.order_code}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownloadQris = async () => {
+    if (!checkoutResult?.payment || isDownloadingQris) return;
+    const { qris_image_url, qris_string, total_amount, unique_code, expired_at } =
+      checkoutResult.payment;
+    if (!qris_image_url && !qris_string) return;
+
+    const payableTotal =
+      typeof total_amount === 'number' && total_amount > 0
+        ? total_amount
+        : checkoutResult.pricing.grand_total;
+
+    setIsDownloadingQris(true);
+    try {
+      await generateAndDownloadQrisCard({
+        qrisImageUrl: qris_image_url,
+        qrisString: qris_string,
+        orderCode: checkoutResult.order_code,
+        grandTotal: payableTotal,
+        uniqueCode: unique_code ?? null,
+        expiredAt: expired_at,
+      });
+      showToast('Kartu QRIS Chescoffe berhasil disimpan!', 'success');
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyiapkan kartu QRIS. Silakan coba lagi.';
+      showToast(msg, 'error');
+    } finally {
+      setIsDownloadingQris(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -730,7 +755,9 @@ export function CheckoutClient() {
             variant_id: item.variant_id,
             temperature: item.temperature,
             sugar_level: item.sugar_level,
+            ...(item.ice_level ? { ice_level: item.ice_level } : {}),
             addon_ids: item.selected_addons.map((addon) => addon.id),
+            addonIds: item.selected_addons.map((addon) => addon.id),
             quantity: item.quantity,
             note: item.note,
           })),
@@ -944,16 +971,33 @@ export function CheckoutClient() {
                 </p>
               </div>
 
-              {/* 2 Main Action Buttons: Download QRIS & Salin Nominal Persis */}
+              {/* 2 Main Action Buttons: Simpan QRIS & Salin Nominal Persis */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <MotionButton
                   type="button"
-                  onClick={handleDownloadQris}
-                  disabled={!checkoutResult.payment.qris_image_url}
+                  onClick={() => void handleDownloadQris()}
+                  disabled={
+                    isDownloadingQris ||
+                    (!checkoutResult.payment.qris_image_url &&
+                      !checkoutResult.payment.qris_string)
+                  }
+                  data-testid="btn-save-qris-card"
                   className="h-12 px-4 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
-                  <Download className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Download QRIS</span>
+                  {isDownloadingQris ? (
+                    <>
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        strokeWidth={1.75}
+                      />
+                      <span>Menyiapkan Kartu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" strokeWidth={1.5} />
+                      <span>Simpan QRIS</span>
+                    </>
+                  )}
                 </MotionButton>
 
                 <MotionButton
@@ -1212,8 +1256,15 @@ export function CheckoutClient() {
 
             {/* Responsive 12-Column Checkout Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* LEFT COLUMN (7 cols): Segmented Control + AddressPicker + Zone/Pickup + Payment Method */}
+              {/* LEFT COLUMN (7 cols): Free Shipping Bar + Segmented Control + AddressPicker + Zone/Pickup + Payment Method */}
               <div className="lg:col-span-7 space-y-6">
+                {fulfillmentType === 'delivery' && (
+                  <FreeShippingProgressBar
+                    subtotal={subtotal}
+                    threshold={ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL}
+                  />
+                )}
+
                 {/* Apple-Style Segmented Control: Antar ke Alamat vs Ambil di Gerbang */}
                 <div
                   role="tablist"
@@ -1405,23 +1456,6 @@ export function CheckoutClient() {
                         </span>
                       </div>
                     )}
-
-                    {/* Zona 1 Free Shipping Progress Hint */}
-                    {!addressState.isCalculating &&
-                      deliveryEval.zone === 'ZONE_1' &&
-                      deliveryEval.distanceKm <= 4 &&
-                      subtotal < ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL && (
-                        <div className="rounded-xl bg-[#E6F2EE]/70 border border-[#003D29]/20 px-3.5 py-2.5 text-xs text-[#002B1D]">
-                          Tambah belanja{' '}
-                          <span className="font-mono tabular-nums font-semibold">
-                            {formatRupiah(
-                              ZONE_1_FREE_SHIPPING_MIN_SUBTOTAL - subtotal
-                            )}
-                          </span>{' '}
-                          lagi untuk dapat <strong>Gratis Ongkir Zona 1</strong>{' '}
-                          (≤ 4 km).
-                        </div>
-                      )}
 
                     {/* Auto Separate Ice Toggle (> 5 km with Cup item) */}
                     {!addressState.isCalculating &&

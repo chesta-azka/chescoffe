@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyAdminRequest } from '@/lib/verifyAdmin';
+import { logAuditEvent } from '@/lib/auditLog';
 import {
   isValidVoucherCodeFormat,
   normalizeVoucherCode,
@@ -46,14 +47,32 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const snap = await adminDb
-      .collection('vouchers')
-      .orderBy('created_at', 'desc')
-      .get();
+    const snap = await adminDb.collection('vouchers').get();
 
-    const vouchers: Voucher[] = snap.docs.map((docSnap) =>
-      mapVoucherDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
-    );
+    const toMs = (raw: unknown): number => {
+      if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+      if (typeof raw === 'string') {
+        const parsed = Date.parse(raw);
+        return Number.isFinite(parsed) ? parsed : 0;
+      }
+      if (raw && typeof raw === 'object') {
+        const ts = raw as { toMillis?: () => number; seconds?: number };
+        if (typeof ts.toMillis === 'function') return ts.toMillis();
+        if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+      }
+      return 0;
+    };
+
+    const vouchers: Voucher[] = snap.docs
+      .map((docSnap) => {
+        const raw = docSnap.data() as Record<string, unknown>;
+        return {
+          voucher: mapVoucherDoc(docSnap.id, raw),
+          sortMs: toMs(raw.created_at ?? raw.createdAt ?? raw.updated_at),
+        };
+      })
+      .sort((a, b) => b.sortMs - a.sortMs)
+      .map((entry) => entry.voucher);
 
     return NextResponse.json(
       { vouchers },
@@ -109,6 +128,13 @@ export async function POST(req: NextRequest) {
       created_at: FieldValue.serverTimestamp(),
       updated_at: FieldValue.serverTimestamp(),
       created_by: auth.admin.email,
+    });
+
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'VOUCHER_CREATED',
+      actor: auth.admin.email,
+      metadata: { code: parsed.voucher.code, type: parsed.voucher.type, value: parsed.voucher.value },
     });
 
     return NextResponse.json(
@@ -181,6 +207,13 @@ export async function PATCH(req: NextRequest) {
       updated_by: auth.admin.email,
     });
 
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'VOUCHER_UPDATED',
+      actor: auth.admin.email,
+      metadata: { code, isActive: parsed.voucher.isActive, quota: parsed.voucher.quota },
+    });
+
     return NextResponse.json({ ok: true, voucher: parsed.voucher });
   } catch (error) {
     console.error('Admin PATCH voucher error:', error);
@@ -222,6 +255,12 @@ export async function DELETE(req: NextRequest) {
 
   try {
     await adminDb.collection('vouchers').doc(code).delete();
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'VOUCHER_DELETED',
+      actor: auth.admin.email,
+      metadata: { code },
+    });
     return NextResponse.json({ ok: true, code });
   } catch (error) {
     console.error('Admin DELETE voucher error:', error);

@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   BadgePercent,
   Coins,
+  Download,
   ReceiptText,
   TrendingUp,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   type ProfitPeriod,
 } from '@/lib/admin-utils';
 import { formatRupiah } from '@/lib/cart-utils';
+import { buildProfitReportCsv } from '@/lib/csv-export';
 
 interface AdminProfitTabProps {
   orders: AdminOrderRecord[];
@@ -36,9 +38,52 @@ export function AdminProfitTab({ orders }: AdminProfitTabProps) {
     [orders, period]
   );
 
+  const handleExportCsv = () => {
+    const rows = metrics.includedOrders.map((order) => {
+      const hpp =
+        typeof order.totalHpp === 'number'
+          ? order.totalHpp
+          : Math.round(order.subtotal * 0.42);
+      const diskon = Math.max(
+        0,
+        (order.member_discount_amount ?? 0) +
+          (order.voucher_discount_amount ?? 0) +
+          (order.first_buyer_promo_amount ?? 0) +
+          (order.free_drink_discount_amount ?? 0) +
+          (order.shipping_subsidy_amount ?? 0)
+      );
+      const profit =
+        typeof order.estimatedProfit === 'number'
+          ? order.estimatedProfit
+          : order.grand_total - hpp;
+      return {
+        tanggal: formatOrderTimestamp(order.created_at_ms),
+        orderId: order.order_code,
+        namaPembeli: order.customer_name,
+        totalOmzet: order.grand_total,
+        totalHpp: hpp,
+        ongkir: order.delivery_fee ?? 0,
+        diskon,
+        profitBersih: profit,
+      };
+    });
+
+    const csvContent = buildProfitReportCsv(rows);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateSlug = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `Chescoffe-Profit-${period}-${dateSlug}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5">
-      {/* Period Selector */}
+      {/* Period Selector + 1-Click Export CSV */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
@@ -49,30 +94,42 @@ export function AdminProfitTab({ orders }: AdminProfitTabProps) {
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Filter periode profit"
-          className="inline-flex items-center p-1 rounded-xl bg-white border border-black/5 shadow-xs"
-        >
-          {PERIOD_OPTIONS.map((opt) => {
-            const active = period === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setPeriod(opt.id)}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#003D29] text-white'
-                    : 'text-[#4B5563] hover:text-[#0A1410]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Filter periode profit"
+            className="inline-flex items-center p-1 rounded-xl bg-white border border-black/5 shadow-xs"
+          >
+            {PERIOD_OPTIONS.map((opt) => {
+              const active = period === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPeriod(opt.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#003D29] text-white'
+                      : 'text-[#4B5563] hover:text-[#0A1410]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={metrics.includedOrders.length === 0}
+            className="h-10 px-3.5 rounded-xl bg-[#003D29] hover:bg-[#002B1D] disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" strokeWidth={2} />
+            <span>Export CSV</span>
+          </button>
         </div>
       </div>
 

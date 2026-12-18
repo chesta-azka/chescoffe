@@ -21,6 +21,7 @@ import { useUI } from '@/context/UIContext';
 import { formatItemOptionsSummary, formatRupiah } from '@/lib/cart-utils';
 import { BACKDROP_TRANSITION, POPOVER_TRANSITION } from '@/lib/motion';
 import { MotionLink } from '@/components/ui/MotionButton';
+import { FreeShippingProgressBar } from '@/components/FreeShippingProgressBar';
 
 export function CartDrawer() {
   const { isCartOpen, closeCart } = useUI();
@@ -126,6 +127,7 @@ export function CartDrawer() {
                 </div>
               ) : (
                 <div className="space-y-3">
+                  <FreeShippingProgressBar subtotal={subtotal} />
                   {items.map((item) => (
                     <div
                       key={item.cart_item_id}

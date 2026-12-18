@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyAdminRequest } from '@/lib/verifyAdmin';
+import { logAuditEvent } from '@/lib/auditLog';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import { sanitizeTextInput } from '@/lib/security';
 import {
@@ -213,6 +214,21 @@ export async function PATCH(req: NextRequest) {
     }
 
     await Promise.all(writes);
+
+    void logAuditEvent({
+      category: 'ADMIN',
+      action:
+        typeof body.is_open === 'boolean'
+          ? body.is_open
+            ? 'STORE_OPENED'
+            : 'STORE_CLOSED'
+          : 'STORE_SETTINGS_UPDATED',
+      actor: auth.admin.email,
+      metadata: {
+        is_open: typeof body.is_open === 'boolean' ? body.is_open : undefined,
+        changedFields: Object.keys(updatePayload).filter((k) => k !== 'updated_at').join(', '),
+      },
+    });
 
     return NextResponse.json({
       ok: true,

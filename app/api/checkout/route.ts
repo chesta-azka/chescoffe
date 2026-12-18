@@ -6,6 +6,11 @@ import {
   DEFAULT_ADDONS,
   MEMBER_DISCOUNT_RATE,
 } from '@/lib/cart-utils';
+import {
+  normalizeIceLevel,
+  normalizeSugarLevel,
+  resolveServerAddons,
+} from '@/lib/addons';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import {
   fetchRouteDistanceKm,
@@ -18,6 +23,7 @@ import {
   toIndonesianPhoneVariants,
 } from '@/lib/shipping';
 import { createRbpayPayment } from '@/lib/rbpay';
+import { sendAdminPush } from '@/lib/sendAdminPush';
 import { buildPublicTrackingPayload } from '@/lib/tracking';
 import { computeSafeEtaRange } from '@/lib/eta';
 import {
@@ -59,6 +65,7 @@ import {
   normalizeVoucherCode,
 } from '@/lib/vouchers';
 import type {
+  IceLevelOption,
   Product,
   ProductCategory,
   ProductOption,
@@ -77,7 +84,9 @@ interface CheckoutItemInput {
   variant_id?: ProductVariantId;
   temperature: TemperatureOption;
   sugar_level: SugarLevelOption;
+  ice_level?: IceLevelOption;
   addon_ids?: string[];
+  addonIds?: string[];
   quantity: number;
   note?: string;
 }
@@ -131,11 +140,6 @@ class CheckoutValidationError extends Error {
 }
 
 const VALID_TEMPS = new Set<TemperatureOption>(['Ice', 'Hot']);
-const VALID_SUGARS = new Set<SugarLevelOption>([
-  'Normal',
-  'Less Sugar',
-  'No Sugar',
-]);
 
 const DEFAULT_PRODUCTS_MAP = new Map<string, Product>(
   DEFAULT_PRODUCTS.map((p) => [p.id, p])
@@ -603,6 +607,7 @@ async function handleCheckoutPost(req: NextRequest) {
             variant_label: string;
             temperature: TemperatureOption;
             sugar_level: SugarLevelOption;
+            ice_level?: IceLevelOption;
             selected_addons: ProductOption[];
             note: string;
             quantity: number;
@@ -789,6 +794,7 @@ async function handleCheckoutPost(req: NextRequest) {
           variant_label: string;
           temperature: TemperatureOption;
           sugar_level: SugarLevelOption;
+          ice_level?: IceLevelOption;
           selected_addons: ProductOption[];
           note: string;
           quantity: number;
@@ -837,32 +843,19 @@ async function handleCheckoutPost(req: NextRequest) {
           )
             ? rawItem.temperature
             : 'Ice';
-          const sugarLevel: SugarLevelOption = VALID_SUGARS.has(
-            rawItem.sugar_level
-          )
-            ? rawItem.sugar_level
-            : 'Normal';
+          const sugarLevel = normalizeSugarLevel(rawItem.sugar_level);
+          const iceLevel = normalizeIceLevel(
+            rawItem.ice_level,
+            matchedVariant.id,
+            temperature
+          );
 
-          const requestedAddonIds = Array.isArray(rawItem.addon_ids)
-            ? Array.from(
-                new Set(
-                  rawItem.addon_ids.filter(
-                    (id): id is string => typeof id === 'string'
-                  )
-                )
-              ).slice(0, 10)
-            : [];
-
-          const productAddons = product.addons?.length
-            ? product.addons
-            : DEFAULT_ADDONS;
-          const verifiedAddons: ProductOption[] = [];
-          for (const addonId of requestedAddonIds) {
-            const matched = productAddons.find((a) => a.id === addonId);
-            if (matched) {
-              verifiedAddons.push(matched);
-            }
-          }
+          // Server-authoritative add-on validation (ignores client prices & unknown IDs)
+          const rawIncomingAddonIds = Array.isArray(rawItem.addonIds)
+            ? rawItem.addonIds
+            : rawItem.addon_ids;
+          const { addons: verifiedAddons } =
+            resolveServerAddons(rawIncomingAddonIds);
 
           const unitPrice = calculateUnitPrice(
             matchedVariant.price,
@@ -886,6 +879,7 @@ async function handleCheckoutPost(req: NextRequest) {
               matchedVariant.label ?? VARIANT_META[matchedVariant.id].defaultLabel,
             temperature,
             sugar_level: sugarLevel,
+            ...(iceLevel ? { ice_level: iceLevel } : {}),
             selected_addons: verifiedAddons,
             note: cleanedNote,
             quantity,
@@ -1497,6 +1491,21 @@ async function handleCheckoutPost(req: NextRequest) {
       console.warn('Finalize payment/idempotency write warning:', finalizeErr);
     }
 
+    if (paymentMethod === 'cod') {
+      try {
+        await sendAdminPush({
+          orderCode: txCommit.orderCode,
+          grandTotal: txCommit.grandTotal,
+          customerName,
+          paymentMethod: 'cod',
+          itemCount: txCommit.itemCount,
+          fulfillmentType,
+        });
+      } catch (pushErr) {
+        console.warn('COD checkout admin push warning:', pushErr);
+      }
+    }
+
     return NextResponse.json(responsePayload, { status: 200 });
   }
 
@@ -1509,6 +1518,7 @@ async function handleCheckoutPost(req: NextRequest) {
     variant_label: string;
     temperature: TemperatureOption;
     sugar_level: SugarLevelOption;
+    ice_level?: IceLevelOption;
     selected_addons: ProductOption[];
     note: string;
     quantity: number;
@@ -1539,26 +1549,30 @@ async function handleCheckoutPost(req: NextRequest) {
       );
     }
     const quantity = Number(rawItem.quantity);
-    const productAddons = fallbackProduct.addons?.length
-      ? fallbackProduct.addons
-      : DEFAULT_ADDONS;
-    const requestedAddonIds = Array.isArray(rawItem.addon_ids)
-      ? Array.from(
-          new Set(rawItem.addon_ids.filter((id): id is string => typeof id === 'string'))
-        ).slice(0, 10)
-      : [];
-    const verifiedAddons = requestedAddonIds
-      .map((id) => productAddons.find((a) => a.id === id))
-      .filter((a): a is ProductOption => Boolean(a));
+    const temperature: TemperatureOption = VALID_TEMPS.has(rawItem.temperature)
+      ? rawItem.temperature
+      : 'Ice';
+    const sugarLevel = normalizeSugarLevel(rawItem.sugar_level);
+    const resolvedVariantId = variant?.id ?? variantId;
+    const iceLevel = normalizeIceLevel(
+      rawItem.ice_level,
+      resolvedVariantId,
+      temperature
+    );
+    const rawIncomingAddonIds = Array.isArray(rawItem.addonIds)
+      ? rawItem.addonIds
+      : rawItem.addon_ids;
+    const { addons: verifiedAddons } = resolveServerAddons(rawIncomingAddonIds);
     const unitPrice = calculateUnitPrice(variantPrice, verifiedAddons);
     verifiedItems.push({
       product_id: fallbackProduct.id,
       product_name: fallbackProduct.name,
       category: fallbackProduct.category,
-      variant_id: variant?.id ?? variantId,
+      variant_id: resolvedVariantId,
       variant_label: variant?.label ?? VARIANT_META[variantId].defaultLabel,
-      temperature: VALID_TEMPS.has(rawItem.temperature) ? rawItem.temperature : 'Ice',
-      sugar_level: VALID_SUGARS.has(rawItem.sugar_level) ? rawItem.sugar_level : 'Normal',
+      temperature,
+      sugar_level: sugarLevel,
+      ...(iceLevel ? { ice_level: iceLevel } : {}),
       selected_addons: verifiedAddons,
       note: sanitizeTextInput(rawItem.note, 140),
       quantity,

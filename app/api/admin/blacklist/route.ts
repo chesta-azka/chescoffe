@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyAdminRequest } from '@/lib/verifyAdmin';
+import { logAuditEvent } from '@/lib/auditLog';
 import { sanitizeTextInput } from '@/lib/security';
 import {
   isValidIndonesianWhatsApp,
@@ -107,6 +108,18 @@ export async function POST(req: NextRequest) {
 
     await batch.commit();
 
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'COD_BLACKLIST_ADDED',
+      actor: auth.admin.email,
+      metadata: {
+        phone: normalizedPhone || null,
+        userId,
+        orderCode,
+        reason,
+      },
+    });
+
     return NextResponse.json(
       {
         ok: true,
@@ -170,6 +183,17 @@ export async function DELETE(req: NextRequest) {
     }
 
     await batch.commit();
+
+    void logAuditEvent({
+      category: 'ADMIN',
+      action: 'COD_BLACKLIST_REMOVED',
+      actor: auth.admin.email,
+      metadata: {
+        phone: rawPhone || null,
+        userId: userId || null,
+      },
+    });
+
     return NextResponse.json({ ok: true }, { status: 200 });
   } catch (error) {
     console.error('DELETE /api/admin/blacklist error:', error);
