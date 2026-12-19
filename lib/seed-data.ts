@@ -7,6 +7,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   store_name: 'CHESCOFFE',
   tagline: 'Small-batch specialty coffee roasted daily in Cisauk.',
   is_open: true,
+  store_mode: 'OPEN',
   open_hour: '08:00',
   close_hour: '21:00',
   address: 'Sukamulya, Rumpin — Area Cisauk',
@@ -25,6 +26,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   first_buyer_promo_value: DEFAULT_FIRST_BUYER_PROMO.value,
   first_buyer_promo_max_discount: DEFAULT_FIRST_BUYER_PROMO.maxDiscount,
   admin_whatsapp: '6281200000000',
+  cod_max_amount: 75000,
 };
 
 export const DEFAULT_PRODUCTS: Product[] = [

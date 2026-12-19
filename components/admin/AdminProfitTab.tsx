@@ -4,11 +4,14 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Award,
   BadgePercent,
+  Clock,
   Coins,
   Download,
   ReceiptText,
   TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import {
   computeProfitDashboardMetrics,
@@ -17,6 +20,10 @@ import {
   type AdminOrderRecord,
   type ProfitPeriod,
 } from '@/lib/admin-utils';
+import {
+  computeBusyHoursHistogram,
+  computeDailyClosingSummary,
+} from '@/lib/profit-closing';
 import { formatRupiah } from '@/lib/cart-utils';
 import { buildProfitReportCsv } from '@/lib/csv-export';
 
@@ -36,6 +43,16 @@ export function AdminProfitTab({ orders }: AdminProfitTabProps) {
   const metrics = useMemo(
     () => computeProfitDashboardMetrics(orders, period),
     [orders, period]
+  );
+
+  const dailyClosing = useMemo(
+    () => computeDailyClosingSummary(orders),
+    [orders]
+  );
+
+  const busyHours = useMemo(
+    () => computeBusyHoursHistogram(orders),
+    [orders]
   );
 
   const handleExportCsv = () => {
@@ -83,6 +100,83 @@ export function AdminProfitTab({ orders }: AdminProfitTabProps) {
 
   return (
     <div className="space-y-5">
+      {/* Tutup Buku Hari Ini (Daily Closing Summary Card) */}
+      <section
+        data-testid="daily-closing-summary-card"
+        className="bg-white border border-black/5 rounded-2xl p-5 shadow-[0_4px_20px_rgba(0,61,41,0.05)] space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#E6F2EE] text-[#003D29] flex items-center justify-center">
+              <Wallet className="w-4 h-4" strokeWidth={1.85} />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
+                Tutup Buku Hari Ini
+              </h2>
+              <p className="text-[11px] text-[#4B5563]">
+                Rekap otomatis dari{' '}
+                <strong className="font-mono tabular-nums text-[#0A1410]">
+                  {dailyClosing.settledOrderCountToday}
+                </strong>{' '}
+                pesanan terbayar hari ini
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5563]">
+              <span>Total Omzet Hari Ini</span>
+              <TrendingUp className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.75} />
+            </div>
+            <p className="font-mono tabular-nums text-lg font-bold text-[#0A1410]">
+              {formatRupiah(dailyClosing.totalOmzetToday)}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-[#E6F2EE] border border-[#003D29]/20 p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#002B1D]">
+              <span>Profit Bersih (setelah HPP)</span>
+              <Wallet className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.75} />
+            </div>
+            <p className="font-mono tabular-nums text-lg font-bold text-[#003D29]">
+              {formatRupiah(dailyClosing.netProfitToday)}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5563]">
+              <span>Total Tip Kurir</span>
+              <Coins className="w-3.5 h-3.5 text-[#B45309]" strokeWidth={1.75} />
+            </div>
+            <p className="font-mono tabular-nums text-lg font-bold text-[#0A1410]">
+              {formatRupiah(dailyClosing.totalCourierTipToday)}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] p-3.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#4B5563]">
+              <span>Menu Terlaris Hari Ini</span>
+              <Award className="w-3.5 h-3.5 text-[#003D29]" strokeWidth={1.75} />
+            </div>
+            {dailyClosing.bestSellingMenuToday ? (
+              <p className="text-sm font-bold text-[#0A1410] truncate">
+                {dailyClosing.bestSellingMenuToday.name}{' '}
+                <span className="font-mono tabular-nums text-xs font-semibold text-[#003D29]">
+                  ({dailyClosing.bestSellingMenuToday.quantity}x)
+                </span>
+              </p>
+            ) : (
+              <p className="text-xs font-medium text-[#6B7280]">
+                Belum ada penjualan
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Period Selector + 1-Click Export CSV */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -219,6 +313,50 @@ export function AdminProfitTab({ orders }: AdminProfitTabProps) {
           </div>
         </div>
       </div>
+
+      {/* Jam Paling Ramai (Pure CSS Bar Chart from SELESAI orders) */}
+      <section
+        data-testid="busy-hours-chart"
+        className="bg-white border border-black/5 rounded-2xl p-5 shadow-[0_4px_20px_rgba(0,61,41,0.05)] space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-[#003D29]" strokeWidth={1.85} />
+            <div>
+              <h3 className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]">
+                Jam Paling Ramai
+              </h3>
+              <p className="text-[11px] text-[#4B5563]">
+                Distribusi pesanan selesai (SELESAI) berdasarkan jam operasional
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-4 gap-3 pt-2 items-end h-36">
+          {busyHours.map((bucket) => (
+            <div
+              key={bucket.id}
+              className="flex flex-col items-center justify-end h-full gap-1.5"
+            >
+              <span className="font-mono tabular-nums text-[11px] font-bold text-[#0A1410]">
+                {bucket.orderCount}
+              </span>
+              <div className="w-full max-w-[56px] flex-1 flex items-end bg-[#F5F7F6] rounded-xl p-1 overflow-hidden">
+                <div
+                  style={{ height: `${bucket.percentage}%` }}
+                  className={`w-full rounded-lg transition-all duration-300 ${
+                    bucket.orderCount > 0 ? 'bg-[#003D29]' : 'bg-transparent'
+                  }`}
+                />
+              </div>
+              <span className="font-mono tabular-nums text-[11px] font-medium text-[#4B5563]">
+                {bucket.label}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Breakdown Table of Settled Orders */}
       <section className="bg-white border border-black/5 rounded-2xl shadow-[0_4px_20px_rgba(0,61,41,0.05)] overflow-hidden">

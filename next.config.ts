@@ -7,6 +7,12 @@ export default function nextConfig(phase: string): NextConfig {
   return {
     distDir: isDev ? '.next-dev' : '.next',
     reactStrictMode: true,
+    experimental: {
+      webpackMemoryOptimizations: true,
+      webpackBuildWorker: true,
+      cpus: 1,
+    },
+    productionBrowserSourceMaps: false,
     serverExternalPackages: ['firebase-admin'],
     eslint: {
       ignoreDuringBuilds: true,

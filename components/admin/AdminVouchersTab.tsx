@@ -529,9 +529,17 @@ export function AdminVouchersTab() {
       )}
 
       {loading ? (
-        <div className="bg-white border border-black/5 rounded-2xl p-8 text-center text-xs text-[#4B5563]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#003D29] mx-auto mb-2" />
-          Memuat daftar voucher...
+        <div aria-busy="true" aria-label="Menyiapkan daftar voucher" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="bg-white border border-black/5 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="h-5 w-28 rounded-md chescoffe-shimmer" />
+                <div className="h-6 w-16 rounded-lg chescoffe-shimmer" />
+              </div>
+              <div className="h-4 w-48 rounded-md chescoffe-shimmer" />
+              <div className="h-3 w-36 rounded-md chescoffe-shimmer" />
+            </div>
+          ))}
         </div>
       ) : vouchers.length === 0 ? (
         <div className="bg-white border border-black/5 rounded-2xl p-10 text-center space-y-2.5 shadow-[0_4px_20px_rgba(0,61,41,0.05)]">

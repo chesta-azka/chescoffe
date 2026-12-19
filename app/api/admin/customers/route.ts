@@ -11,9 +11,12 @@ import type {
 } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 const NON_LTV_STATUSES = new Set([
   'DIBATALKAN',
+  'CANCELLED',
   'cancelled',
   'EXPIRED',
   'STOK_HABIS_REFUND',
@@ -89,7 +92,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [usersSnap, ordersSnap, blacklistSnap] = await Promise.all([
+    const [usersSnap, ordersSnap, blacklistSnap, codBlacklistSnap] = await Promise.all([
       adminDb.collection('users').limit(250).get(),
       adminDb
         .collection('orders')
@@ -98,12 +101,13 @@ export async function GET(req: NextRequest) {
         .get()
         .catch(() => adminDb!.collection('orders').limit(500).get()),
       adminDb.collection('blacklisted_phones').limit(300).get(),
+      adminDb.collection('cod_blacklist').limit(300).get(),
     ]);
 
     const blacklistedPhoneSet = new Set<string>();
     const blacklistedUidSet = new Set<string>();
 
-    for (const docSnap of blacklistSnap.docs) {
+    for (const docSnap of [...blacklistSnap.docs, ...codBlacklistSnap.docs]) {
       const data = docSnap.data() as Record<string, unknown>;
       const docPhone = normalizeIndonesianPhone(
         typeof data.phone === 'string' ? data.phone : docSnap.id
@@ -198,6 +202,7 @@ export async function GET(req: NextRequest) {
 
       const isBlacklisted =
         data.isBlacklisted === true ||
+        data.isCodBlocked === true ||
         blacklistedUidSet.has(uid) ||
         (Boolean(normalizedPhone) && blacklistedPhoneSet.has(normalizedPhone));
 

@@ -161,6 +161,9 @@
           "type": "string",
           "maxLength": 24
         },
+        "cod_max_amount": {
+          "type": "number"
+        },
         "announcement": {
           "type": "string",
           "maxLength": 200
@@ -300,6 +303,9 @@
         "status": {
           "type": "string",
           "enum": [
+            "BELUM_BAYAR",
+            "PENDING_COD",
+            "CONFIRMED_COD",
             "MENUNGGU",
             "DITERIMA",
             "DIBUAT",
@@ -308,6 +314,7 @@
             "KURIR_JALAN",
             "SELESAI",
             "DIBATALKAN",
+            "CANCELLED",
             "EXPIRED",
             "PERLU_CEK_ADMIN",
             "STOK_HABIS_REFUND",
@@ -348,6 +355,15 @@
         },
         "stockLockedUntil": {
           "type": "number"
+        },
+        "codExpiresAt": {
+          "type": "number"
+        },
+        "arrivedAtGate": {
+          "type": "boolean"
+        },
+        "isManualOrder": {
+          "type": "boolean"
         },
         "idempotencyKey": {
           "type": "string",
@@ -417,6 +433,9 @@
         "status": {
           "type": "string",
           "enum": [
+            "BELUM_BAYAR",
+            "PENDING_COD",
+            "CONFIRMED_COD",
             "MENUNGGU",
             "DITERIMA",
             "DIBUAT",
@@ -425,6 +444,7 @@
             "KURIR_JALAN",
             "SELESAI",
             "DIBATALKAN",
+            "CANCELLED",
             "EXPIRED",
             "PERLU_CEK_ADMIN",
             "STOK_HABIS_REFUND",
@@ -670,6 +690,10 @@
     "/blacklisted_phones/{phone}": {
       "schema": { "$ref": "#/entities/BlacklistedPhone" },
       "description": "Server-only COD anti-fraud phone blacklist."
+    },
+    "/cod_blacklist/{phone}": {
+      "schema": { "$ref": "#/entities/BlacklistedPhone" },
+      "description": "Server-only WhatsApp anti-fiktif COD phone blacklist."
     },
     "/idempotency_keys/{key}": {
       "schema": { "$ref": "#/entities/IdempotencyKey" },

@@ -50,12 +50,12 @@ const LocationPickerMap = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full h-[270px] lg:h-[320px] rounded-[20px] border border-black/5 bg-[#EEF2EF] flex flex-col items-center justify-center gap-2 text-xs text-[#4B5563]">
-        <Loader2
-          className="w-4 h-4 animate-spin text-[#003D29]"
-          strokeWidth={1.75}
-        />
-        <span>Memuat peta interaktif Mapbox...</span>
+      <div
+        aria-busy="true"
+        aria-label="Menyiapkan peta pengantaran"
+        className="w-full h-[270px] lg:h-[320px] rounded-[20px] border border-black/5 bg-white p-3"
+      >
+        <div className="w-full h-full rounded-[14px] chescoffe-shimmer" />
       </div>
     ),
   }

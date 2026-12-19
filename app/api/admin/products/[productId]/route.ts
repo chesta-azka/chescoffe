@@ -71,6 +71,31 @@ export async function PATCH(
 
   if (typeof body.is_available === 'boolean') {
     updatePayload.is_available = body.is_available;
+    if (
+      body.is_available === true &&
+      !Array.isArray(body.variants) &&
+      body.stock === undefined
+    ) {
+      const cleanExisting = stripProductHpp({ ...existingData, id: productId });
+      const existingVariants = cleanExisting.variants ?? [];
+      const currentTotalStock =
+        existingVariants.length > 0
+          ? existingVariants.reduce((sum, v) => sum + Math.max(0, v.stock), 0)
+          : Math.max(0, Number(existingData.stock ?? 0));
+      if (currentTotalStock <= 0) {
+        if (existingVariants.length > 0) {
+          const restoredVariants = existingVariants.map((v, idx) =>
+            idx === 0
+              ? { ...v, stock: 15, isAvailable: true }
+              : { ...v, stock: Math.max(0, v.stock), isAvailable: v.stock > 0 }
+          );
+          updatePayload.variants = restoredVariants;
+          updatePayload.stock = restoredVariants.reduce((sum, v) => sum + v.stock, 0);
+        } else {
+          updatePayload.stock = 15;
+        }
+      }
+    }
   }
 
   if (Array.isArray(body.variants) && body.variants.length > 0) {

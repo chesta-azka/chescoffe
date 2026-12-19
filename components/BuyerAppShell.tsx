@@ -7,6 +7,7 @@ import { ArrowLeft, ShieldCheck, Star } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useUser } from '@/context/UserContext';
 import { useUserPresence } from '@/hooks/useUserPresence';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import {
   buildDiceBearAvatarUrl,
   generateForestGreenSvgAvatar,
@@ -60,7 +61,21 @@ export function BuyerAppShell({
   const router = useRouter();
   const { isAdmin } = useAuth();
   const { user, profile: userProfile, stamps } = useUser();
+  const {
+    storeMode: liveStoreMode,
+    isOpen: liveIsOpen,
+    queueDelayMinutes,
+    isLoaded: statusLoaded,
+  } = useStoreStatus();
   useUserPresence();
+  const resolvedIsOpen = statusLoaded ? liveIsOpen : isOpen;
+  const resolvedMode = statusLoaded
+    ? liveStoreMode
+    : resolvedIsOpen
+      ? 'OPEN'
+      : 'CLOSED';
+  const baseMinEta = 15 + queueDelayMinutes;
+  const baseMaxEta = 25 + queueDelayMinutes;
 
   // Read device local hour ONLY inside useEffect to avoid hydration mismatch
   const [localHour, setLocalHour] = useState<number | null>(null);
@@ -147,24 +162,38 @@ export function BuyerAppShell({
                 </p>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="relative flex h-2 w-2 shrink-0">
-                    {isOpen && (
+                    {resolvedMode === 'OPEN' && (
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                     )}
                     <span
                       className={`relative inline-flex rounded-full h-2 w-2 ${
-                        isOpen ? 'bg-emerald-600' : 'bg-[#B91C1C]'
+                        resolvedMode === 'OPEN'
+                          ? 'bg-emerald-600'
+                          : resolvedMode === 'PICKUP_ONLY'
+                            ? 'bg-amber-500'
+                            : 'bg-[#B91C1C]'
                       }`}
                     />
                   </span>
                   <span
                     className={`text-[11px] font-medium truncate ${
-                      isOpen ? 'text-[#003D29]' : 'text-[#B91C1C]'
+                      resolvedMode === 'OPEN'
+                        ? 'text-[#003D29]'
+                        : resolvedMode === 'PICKUP_ONLY'
+                          ? 'text-amber-800'
+                          : 'text-[#B91C1C]'
                     }`}
                     title={`Jam operasional ${openHour}–${closeHour} WIB`}
                   >
-                    {isOpen
-                      ? 'Kedai Buka · Est. 15–25 mnt'
-                      : `Kedai Tutup · Buka ${openHour}`}
+                    {resolvedMode === 'OPEN'
+                      ? queueDelayMinutes > 0
+                        ? `Kedai Buka · Antrean ramai (${baseMinEta}–${baseMaxEta} mnt)`
+                        : `Kedai Buka · Est. ${baseMinEta}–${baseMaxEta} mnt`
+                      : resolvedMode === 'PICKUP_ONLY'
+                        ? queueDelayMinutes > 0
+                          ? `Pick-Up Only · Est. ${10 + queueDelayMinutes}–${15 + queueDelayMinutes} mnt`
+                          : 'Pick-Up Only · Khusus Ambil Sendiri'
+                        : `Tutup · Buka ${openHour} WIB`}
                   </span>
                 </div>
               </div>

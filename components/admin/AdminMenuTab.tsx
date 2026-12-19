@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import Image from 'next/image';
 import {
+  AlertTriangle,
   Database,
   Loader2,
   Pencil,
@@ -150,6 +151,9 @@ export function AdminMenuTab({
                 ? Math.max(0, Math.round(product.stock))
                 : DEFAULT_PRODUCT_STOCK;
             const isEffectiveAvailable = product.is_available && stockCount > 0;
+            const hasLowStockVariant = Array.isArray(product.variants)
+              ? product.variants.some((v) => v.stock > 0 && v.stock <= 3)
+              : stockCount > 0 && stockCount <= 3;
             const lowestPrice = getLowestAvailableVariantPrice(product);
             const photoCount = product.images?.length ?? 1;
 
@@ -193,7 +197,7 @@ export function AdminMenuTab({
                       <p className="font-mono tabular-nums text-xs font-semibold text-[#0A1410]">
                         {formatRupiah(lowestPrice)}
                       </p>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <span
                           className={`font-mono tabular-nums text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
                             stockCount === 0
@@ -205,6 +209,15 @@ export function AdminMenuTab({
                         >
                           Stok: {stockCount}
                         </span>
+                        {hasLowStockVariant && (
+                          <span
+                            data-testid={`low-stock-badge-${product.id}`}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 border border-amber-400/60 text-amber-800"
+                          >
+                            <AlertTriangle className="w-3 h-3" strokeWidth={1.85} />
+                            Stok Menipis
+                          </span>
+                        )}
                         {product.is_featured && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-[#F5F7F6] border border-[#B45309]/35 text-[#B45309]">
                             <Star className="w-3 h-3" strokeWidth={1.5} />

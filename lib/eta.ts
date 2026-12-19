@@ -7,6 +7,7 @@ export interface SafeEtaInput {
   status?: string | null;
   durationSeconds?: number | null;
   distanceKm?: number | null;
+  extraDelayMinutes?: number | null;
 }
 
 export interface SafeEtaRange {
@@ -44,13 +45,22 @@ export function resolveTravelMinutes(
  *   e.g. 12 min travel -> "Estimasi 25–35 menit"
  */
 export function computeSafeEtaRange(input: SafeEtaInput): SafeEtaRange {
+  const extraDelay =
+    typeof input.extraDelayMinutes === 'number' &&
+    Number.isFinite(input.extraDelayMinutes) &&
+    input.extraDelayMinutes > 0
+      ? Math.round(input.extraDelayMinutes)
+      : 0;
+
   if (input.fulfillmentType === 'pickup') {
+    const minM = 10 + extraDelay;
+    const maxM = 15 + extraDelay;
     return {
-      minMinutes: 10,
-      maxMinutes: 15,
+      minMinutes: minM,
+      maxMinutes: maxM,
       travelMinutes: 0,
-      label: 'Siap diambil dalam 10–15 menit',
-      shortLabel: '10–15 mnt',
+      label: `Siap diambil dalam ${minM}–${maxM} menit`,
+      shortLabel: `${minM}–${maxM} mnt`,
       mode: 'pickup',
     };
   }
@@ -59,8 +69,10 @@ export function computeSafeEtaRange(input: SafeEtaInput): SafeEtaRange {
   const normalizedStatus = (input.status || '').toUpperCase().trim();
 
   if (normalizedStatus === 'KURIR_JALAN' || normalizedStatus === 'DIANTAR_KURIR') {
-    const minMinutes = Math.max(5, Math.floor(travelMinutes / 5) * 5);
-    const maxMinutes = Math.max(minMinutes + 5, Math.ceil((travelMinutes + 3) / 5) * 5);
+    const minMinutes = Math.max(5, Math.floor(travelMinutes / 5) * 5) + extraDelay;
+    const maxMinutes =
+      Math.max(minMinutes + 5 - extraDelay, Math.ceil((travelMinutes + 3) / 5) * 5) +
+      extraDelay;
     return {
       minMinutes,
       maxMinutes,
@@ -71,8 +83,10 @@ export function computeSafeEtaRange(input: SafeEtaInput): SafeEtaRange {
     };
   }
 
-  const minMinutes = Math.ceil((travelMinutes + 10) / 5) * 5;
-  const maxMinutes = Math.max(minMinutes + 10, Math.ceil((travelMinutes + 15) / 5) * 5);
+  const minMinutes = Math.ceil((travelMinutes + 10) / 5) * 5 + extraDelay;
+  const maxMinutes =
+    Math.max(minMinutes + 10 - extraDelay, Math.ceil((travelMinutes + 15) / 5) * 5) +
+    extraDelay;
   return {
     minMinutes,
     maxMinutes,

@@ -25,11 +25,11 @@ const DynamicLocationPickerMap = dynamic(
     ssr: false,
     loading: () => (
       <div
-        aria-label="Memuat peta lokasi"
-        className="w-full h-[260px] lg:h-[340px] rounded-xl border border-[#E5E5E0] bg-[#F4F3EF] flex flex-col items-center justify-center gap-2 text-xs text-[#71717A]"
+        aria-busy="true"
+        aria-label="Menyiapkan peta lokasi"
+        className="w-full h-[260px] lg:h-[340px] rounded-xl border border-[#E5E5E0] bg-white p-2.5"
       >
-        <Loader2 className="w-4 h-4 animate-spin text-[#0A1410]" strokeWidth={1.5} />
-        <span>Memuat peta pengantaran...</span>
+        <div className="w-full h-full rounded-lg chescoffe-shimmer" />
       </div>
     ),
   }

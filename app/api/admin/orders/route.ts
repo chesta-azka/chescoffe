@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { verifyAdminRequest } from '@/lib/verifyAdmin';
 import {
+  isUnpaidQrisOrder,
   mapRawOrderToAdminRecord,
   type AdminOrderRecord,
 } from '@/lib/admin-utils';
@@ -75,6 +76,7 @@ export async function GET(req: NextRequest) {
 
     const orders: AdminOrderRecord[] = docs
       .map((entry) => mapRawOrderToAdminRecord(entry.id, entry.data))
+      .filter((order) => !isUnpaidQrisOrder(order))
       .sort((a, b) => b.created_at_ms - a.created_at_ms)
       .slice(0, limitCount);
 

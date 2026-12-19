@@ -4,6 +4,7 @@ export const STOCK_LOCK_MS = 15 * 60 * 1000;
 export const LATE_PAYMENT_GRACE_MS = 2 * 60 * 1000;
 
 export const AWAITING_PAYMENT_STATUSES: ReadonlySet<string> = new Set([
+  'BELUM_BAYAR',
   'MENUNGGU',
   'MENUNGGU_PEMBAYARAN',
   'pending_payment',

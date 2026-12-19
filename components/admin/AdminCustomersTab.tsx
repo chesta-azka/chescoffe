@@ -284,9 +284,17 @@ export function AdminCustomersTab({
         </div>
 
         {loading ? (
-          <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin text-[#003D29]" />
-            Memuat data pelanggan CRM...
+          <div aria-busy="true" aria-label="Menyiapkan daftar pelanggan" className="divide-y divide-black/5">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={idx} className="px-5 py-3.5 flex items-center gap-3.5">
+                <div className="w-10 h-10 rounded-full chescoffe-shimmer shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3.5 w-40 rounded-md chescoffe-shimmer" />
+                  <div className="h-3 w-56 rounded-md chescoffe-shimmer" />
+                </div>
+                <div className="h-6 w-20 rounded-lg chescoffe-shimmer shrink-0" />
+              </div>
+            ))}
           </div>
         ) : filteredCustomers.length === 0 ? (
           <div className="py-12 text-center space-y-2">

@@ -7,6 +7,10 @@ import {
   ORDER_CODE_PATTERN,
   validateAdminStatusTransition,
 } from '@/lib/order-status-transition';
+import {
+  buildOrderTrackingUrl,
+  sendWhatsAppOrderWebhook,
+} from '@/lib/whatsappWebhook';
 import type { OrderStatus, StampHistoryEntry } from '@/types';
 
 export interface AtomicStatusUpdateInput {
@@ -60,10 +64,22 @@ export async function updateAdminOrderStatusAtomically(
   }
 
   const db = adminDb;
-  const orderRef = db.collection('orders').doc(orderCode);
+  let orderRef = db.collection('orders').doc(orderCode);
   const publicRef = db.collection('public_tracking').doc(orderCode);
 
-  const existingSnap = await orderRef.get();
+  let existingSnap = await orderRef.get();
+  if (!existingSnap.exists) {
+    const fallbackSnap = await db
+      .collection('orders')
+      .where('order_code', '==', orderCode)
+      .limit(1)
+      .get();
+    if (!fallbackSnap.empty) {
+      existingSnap = fallbackSnap.docs[0];
+      orderRef = existingSnap.ref;
+    }
+  }
+
   if (!existingSnap.exists) {
     return {
       ok: false,
@@ -137,7 +153,10 @@ export async function updateAdminOrderStatusAtomically(
           ? existing.customer_uid.trim()
           : null;
 
-    if (buyerUid && existing.loyalty_stamp_awarded !== true) {
+    const alreadyAwarded =
+      existing.loyalty_stamp_awarded === true || existing.stampAwarded === true;
+
+    if (buyerUid && !alreadyAwarded) {
       try {
         stampAwarded = await db.runTransaction(async (tx) => {
           // Execute all tx.get calls strictly before tx.update/tx.set
@@ -145,9 +164,11 @@ export async function updateAdminOrderStatusAtomically(
             tx.get(orderRef),
             tx.get(db.collection('users').doc(buyerUid)),
           ]);
+          const freshData = freshOrder.data();
           if (
             !freshOrder.exists ||
-            freshOrder.data()?.loyalty_stamp_awarded === true ||
+            freshData?.loyalty_stamp_awarded === true ||
+            freshData?.stampAwarded === true ||
             !userSnap.exists
           ) {
             return false;
@@ -167,7 +188,7 @@ export async function updateAdminOrderStatusAtomically(
           const stampEntry: StampHistoryEntry = {
             id: `ord_${orderCode}_${nowMs}`,
             delta: 1,
-            reason: `Order #${orderCode}`,
+            reason: `+1 Stempel · Order #${orderCode}`,
             orderCode,
             actor: 'system',
             createdAt: new Date(nowMs).toISOString(),
@@ -189,6 +210,7 @@ export async function updateAdminOrderStatusAtomically(
           });
           tx.update(orderRef, {
             loyalty_stamp_awarded: true,
+            stampAwarded: true,
           });
           return true;
         });
@@ -209,6 +231,23 @@ export async function updateAdminOrderStatusAtomically(
       stampAwarded,
     },
   });
+
+  if (input.nextStatus === 'KURIR_JALAN' || input.nextStatus === 'SELESAI') {
+    void sendWhatsAppOrderWebhook({
+      event: input.nextStatus,
+      orderCode,
+      customerName:
+        typeof existing.customer_name === 'string' && existing.customer_name.trim()
+          ? existing.customer_name.trim()
+          : 'Pelanggan',
+      customerPhone:
+        typeof existing.customer_phone === 'string'
+          ? existing.customer_phone
+          : '',
+      trackingUrl: buildOrderTrackingUrl(orderCode),
+      totalAmount: Number(existing.grand_total ?? 0),
+    });
+  }
 
   return {
     ok: true,

@@ -8,6 +8,8 @@ import {
 } from '@/lib/order-history';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 function toIsoDate(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -91,6 +93,12 @@ export async function GET(req: NextRequest) {
         itemSummary: buildOrderItemSummaryText(itemsSummary),
         paymentMethod:
           typeof data.payment_method === 'string' ? data.payment_method : 'qris',
+        paymentStatus:
+          typeof data.payment_status === 'string'
+            ? data.payment_status
+            : typeof data.paymentStatus === 'string'
+              ? data.paymentStatus
+              : undefined,
         status: typeof data.status === 'string' ? data.status : 'MENUNGGU',
       });
     }
@@ -99,9 +107,15 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
       .slice(0, MAX_ORDER_HISTORY_ITEMS);
 
-    return NextResponse.json({ orders }, { status: 200 });
+    return NextResponse.json(
+      { orders },
+      { status: 200, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (error) {
     console.warn('GET /api/orders lookup failed:', error);
-    return NextResponse.json({ orders: [] }, { status: 200 });
+    return NextResponse.json(
+      { orders: [] },
+      { status: 200, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   }
 }

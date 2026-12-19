@@ -6,6 +6,7 @@ import { db } from '@/lib/firebase/client';
 import { DEFAULT_PRODUCTS, DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import { DEFAULT_ADDONS } from '@/lib/cart-utils';
 import { stripProductHpp } from '@/lib/product-variants';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import type { Product, StoreSettings } from '@/types';
 
 export interface StoreCatalogState {
@@ -19,6 +20,11 @@ const FALLBACK_PUBLIC_PRODUCTS: Product[] = DEFAULT_PRODUCTS.map((p) =>
 );
 
 export function useStoreCatalog(): StoreCatalogState {
+  const {
+    storeMode: liveStoreMode,
+    isOpen: liveIsOpen,
+    isLoaded: statusLoaded,
+  } = useStoreStatus();
   const [products, setProducts] = useState<Product[]>(FALLBACK_PUBLIC_PRODUCTS);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
     DEFAULT_STORE_SETTINGS
@@ -62,24 +68,6 @@ export function useStoreCatalog(): StoreCatalogState {
       }
     );
 
-    const storeSwitchRef = doc(db, 'settings', 'store');
-    const unsubStoreSwitch = onSnapshot(
-      storeSwitchRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data() as { isOpen?: unknown; is_open?: unknown };
-          if (typeof data.isOpen === 'boolean') {
-            setStoreSettings((prev) => ({ ...prev, is_open: data.isOpen as boolean }));
-          } else if (typeof data.is_open === 'boolean') {
-            setStoreSettings((prev) => ({ ...prev, is_open: data.is_open as boolean }));
-          }
-        }
-      },
-      () => {
-        // Fallback silently if settings/store is unseeded
-      }
-    );
-
     const productsQuery = query(
       collection(db, 'products'),
       orderBy('sort_order', 'asc')
@@ -114,14 +102,17 @@ export function useStoreCatalog(): StoreCatalogState {
 
     return () => {
       unsubSettings();
-      unsubStoreSwitch();
       unsubProducts();
     };
   }, []);
 
+  const mergedStoreSettings: StoreSettings = statusLoaded
+    ? { ...storeSettings, is_open: liveIsOpen, store_mode: liveStoreMode }
+    : storeSettings;
+
   return {
     products,
-    storeSettings,
+    storeSettings: mergedStoreSettings,
     isLoading,
   };
 }

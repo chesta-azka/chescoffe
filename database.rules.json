@@ -2,13 +2,39 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "courier_tracking": {
+      ".read": false,
+      ".write": false,
+      "$orderCode": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'chestacoffe@gmail.com' || auth.token.email == 'chestacode@gmail.com')",
+        ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber() && (!newData.hasChild('heading') || newData.child('heading').isNumber() || newData.child('heading').val() == null) && (!newData.hasChild('speed') || newData.child('speed').isNumber() || newData.child('speed').val() == null) && (!newData.hasChild('accuracy') || newData.child('accuracy').isNumber() || newData.child('accuracy').val() == null)"
+      }
+    },
     "courier_locations": {
       ".read": false,
       ".write": false,
       "$orderCode": {
         ".read": true,
         ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'chestacoffe@gmail.com' || auth.token.email == 'chestacode@gmail.com')",
-        ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber() && (!newData.hasChild('heading') || newData.child('heading').isNumber())"
+        ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && newData.child('updatedAt').isNumber() && (!newData.hasChild('heading') || newData.child('heading').isNumber() || newData.child('heading').val() == null) && (!newData.hasChild('speed') || newData.child('speed').isNumber() || newData.child('speed').val() == null) && (!newData.hasChild('accuracy') || newData.child('accuracy').isNumber() || newData.child('accuracy').val() == null)"
+      }
+    },
+    "presence": {
+      ".read": "auth != null && auth.token.email_verified == true && (auth.token.email == 'chestacoffe@gmail.com' || auth.token.email == 'chestacode@gmail.com')",
+      ".write": false,
+      "$sessionId": {
+        ".write": "!data.exists() || (data.child('uid').val() != null ? (auth != null && data.child('uid').val() == auth.uid) : (!newData.exists() || !newData.hasChild('uid') || (auth != null && newData.child('uid').val() == auth.uid)))",
+        ".validate": "newData.hasChildren(['name', 'isGuest', 'currentPath', 'lastActive']) && newData.child('name').isString() && newData.child('name').val().length <= 40 && newData.child('isGuest').isBoolean() && newData.child('currentPath').isString() && newData.child('currentPath').val().length <= 80 && newData.child('lastActive').isNumber() && (!newData.hasChild('uid') || newData.child('uid').val() == null || (auth != null && newData.child('uid').val() == auth.uid))"
+      }
+    },
+    "user_last_seen": {
+      ".read": false,
+      ".write": false,
+      "$uid": {
+        ".read": "auth != null && (auth.uid == $uid || (auth.token.email_verified == true && (auth.token.email == 'chestacoffe@gmail.com' || auth.token.email == 'chestacode@gmail.com')))",
+        ".write": "auth != null && auth.uid == $uid",
+        ".validate": "newData.isNumber()"
       }
     }
   }

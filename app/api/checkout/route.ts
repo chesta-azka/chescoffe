@@ -24,8 +24,11 @@ import {
 } from '@/lib/shipping';
 import { createRbpayPayment } from '@/lib/rbpay';
 import { sendAdminPush } from '@/lib/sendAdminPush';
+import { logAuditEvent } from '@/lib/auditLog';
+import { resolvePaymentExpiryEpochMs } from '@/lib/qris-payment-state';
 import { buildPublicTrackingPayload } from '@/lib/tracking';
 import { computeSafeEtaRange } from '@/lib/eta';
+import { computeQueueDelayMinutes, resolveStoreMode } from '@/lib/store-mode';
 import {
   formatFullIndonesianAddress,
   sanitizeAddressDetail,
@@ -35,9 +38,18 @@ import { sanitizeTextInput } from '@/lib/security';
 import { checkRateLimit, extractClientIp } from '@/lib/rateLimit';
 import {
   calculateFreeDrinkDiscount,
-  COD_MAX_AMOUNT,
   evaluateCodEligibility,
 } from '@/lib/guest-profile';
+import {
+  COD_CONFIRMATION_WINDOW_MS,
+  DEFAULT_COD_MAX_AMOUNT,
+  formatItemsSummaryForWa,
+  normalizeCodMaxAmount,
+} from '@/lib/cod-anti-fiktif';
+import {
+  buildOrderTrackingUrl,
+  sendOrderWhatsappWebhook,
+} from '@/lib/whatsappWebhook';
 import {
   detectCheckoutPriceMismatch,
   getEffectiveStock,
@@ -78,6 +90,7 @@ import type {
 } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 interface CheckoutItemInput {
   product_id: string;
@@ -457,22 +470,8 @@ async function handleCheckoutPost(req: NextRequest) {
     }
   }
 
-  // Anti-Fiktif COD Gate #1: Login & Verified Email Required
-  if (paymentMethod === 'cod' && !userId) {
-    return NextResponse.json(
-      { error: 'Login untuk mengaktifkan COD.' },
-      { status: 401 }
-    );
-  }
-  if (paymentMethod === 'cod' && !isEmailVerified) {
-    return NextResponse.json(
-      {
-        error:
-          'Verifikasi email Anda terlebih dahulu untuk mengaktifkan COD dan diskon member.',
-      },
-      { status: 403 }
-    );
-  }
+  // Anti-Fiktif COD Gate #1: Valid Indonesian WhatsApp number verified above via isValidIndonesianWhatsApp(customerPhoneRaw).
+  // Buyers may checkout without mandatory login; confirmation happens automatically via WA bot reply "YA".
 
   // Fast-path idempotency check before external OSRM / transaction
   if (adminDb && idempotencyKey) {
@@ -532,42 +531,93 @@ async function handleCheckoutPost(req: NextRequest) {
     }
   }
 
+  let queueDelayMinutes = 0;
+  if (adminDb) {
+    try {
+      const prepSnap = await adminDb
+        .collection('orders')
+        .where('status', 'in', ['MENUNGGU', 'DITERIMA', 'DIBUAT'])
+        .limit(10)
+        .get();
+      queueDelayMinutes = computeQueueDelayMinutes(prepSnap.size);
+    } catch {
+      queueDelayMinutes = 0;
+    }
+  }
+
   const checkoutEta = computeSafeEtaRange({
     fulfillmentType,
     status: 'MENUNGGU',
     durationSeconds: travelDurationSeconds,
     distanceKm,
+    extraDelayMinutes: queueDelayMinutes,
   });
 
   const normalizedPhone = normalizeIndonesianPhone(customerPhoneRaw);
   const phoneVariants = toIndonesianPhoneVariants(normalizedPhone);
 
-  // Anti-Fiktif COD Gate #1.5: Reject blacklisted user accounts or WhatsApp numbers
+  // Anti-Fiktif COD Gate #1.5: Reject blocked user accounts or WhatsApp numbers in cod_blacklist / blacklisted_phones
   if (paymentMethod === 'cod' && adminDb) {
     try {
-      const checks: Array<Promise<FirebaseFirestore.DocumentSnapshot>> = [];
+      const checks: Array<Promise<boolean>> = [];
       if (userId) {
-        checks.push(adminDb.collection('users').doc(userId).get());
+        checks.push(
+          adminDb
+            .collection('users')
+            .doc(userId)
+            .get()
+            .then((snap) => {
+              if (!snap.exists) return false;
+              const u = snap.data() as {
+                isBlacklisted?: unknown;
+                isCodBlocked?: unknown;
+              };
+              return u.isBlacklisted === true || u.isCodBlocked === true;
+            })
+        );
       }
       for (const phoneKey of phoneVariants) {
-        checks.push(adminDb.collection('blacklisted_phones').doc(phoneKey).get());
+        checks.push(
+          adminDb
+            .collection('cod_blacklist')
+            .doc(phoneKey)
+            .get()
+            .then((s) => s.exists)
+        );
+        checks.push(
+          adminDb
+            .collection('blacklisted_phones')
+            .doc(phoneKey)
+            .get()
+            .then((s) => s.exists)
+        );
       }
-      const snaps = await Promise.all(checks);
-      const userDoc = userId ? snaps[0] : null;
-      const phoneDocs = userId ? snaps.slice(1) : snaps;
+      if (phoneVariants.length > 0) {
+        checks.push(
+          adminDb
+            .collection('users')
+            .where('phone', 'in', phoneVariants.slice(0, 10))
+            .limit(5)
+            .get()
+            .then((qs) =>
+              qs.docs.some((d) => {
+                const u = d.data() as {
+                  isBlacklisted?: unknown;
+                  isCodBlocked?: unknown;
+                };
+                return u.isBlacklisted === true || u.isCodBlocked === true;
+              })
+            )
+            .catch(() => false)
+        );
+      }
 
-      const isUserBlacklisted = Boolean(
-        userDoc?.exists &&
-          (userDoc.data() as { isBlacklisted?: unknown } | undefined)
-            ?.isBlacklisted === true
-      );
-      const isPhoneBlacklisted = phoneDocs.some((snap) => snap.exists);
-
-      if (isUserBlacklisted || isPhoneBlacklisted) {
+      const flags = await Promise.all(checks);
+      if (flags.some(Boolean)) {
         return NextResponse.json(
           {
             error:
-              'Maaf, metode pembayaran COD tidak tersedia untuk akun atau nomor WhatsApp ini. Silakan gunakan pembayaran QRIS.',
+              'Nomor WhatsApp ini diblokir untuk COD dan wajib pembayaran di awal (QRIS).',
           },
           { status: 403 }
         );
@@ -584,7 +634,12 @@ async function handleCheckoutPost(req: NextRequest) {
     }
   }
 
-  const initialStatus = 'MENUNGGU' as const;
+  const initialStatus =
+    paymentMethod === 'qris' ? ('BELUM_BAYAR' as const) : ('PENDING_COD' as const);
+  const initialPaymentStatus =
+    paymentMethod === 'qris' ? ('UNPAID' as const) : ('COD_PENDING' as const);
+  const codExpiresAtMs =
+    paymentMethod === 'cod' ? Date.now() + COD_CONFIRMATION_WINDOW_MS : null;
   const appUrl = process.env.APP_URL?.replace(/\/$/, '') || req.nextUrl.origin;
 
   // 4. Execute atomic stock-locking, voucher, promo & order creation transaction
@@ -630,6 +685,7 @@ async function handleCheckoutPost(req: NextRequest) {
           billableKm: number;
           separateIce: boolean;
           grandTotal: number;
+          codMaxAmount: number;
           stockLockedUntilMs: number | null;
           appliedDeductions: Array<{
             productId: string;
@@ -709,22 +765,51 @@ async function handleCheckoutPost(req: NextRequest) {
           );
         }
 
-        const settingsData: Partial<StoreSettings> = settingsSnap.exists
-          ? (settingsSnap.data() as Partial<StoreSettings>)
-          : DEFAULT_STORE_SETTINGS;
+        const settingsData: Partial<StoreSettings> & { codMaxAmount?: unknown } =
+          settingsSnap.exists
+            ? (settingsSnap.data() as Partial<StoreSettings> & {
+                codMaxAmount?: unknown;
+              })
+            : DEFAULT_STORE_SETTINGS;
         const storeStatusData = storeStatusSnap.exists
-          ? (storeStatusSnap.data() as { isOpen?: unknown; is_open?: unknown })
+          ? (storeStatusSnap.data() as {
+              storeMode?: unknown;
+              store_mode?: unknown;
+              isOpen?: unknown;
+              is_open?: unknown;
+              codMaxAmount?: unknown;
+              cod_max_amount?: unknown;
+            })
           : null;
+        const codMaxAmount = normalizeCodMaxAmount(
+          storeStatusData?.codMaxAmount ??
+            storeStatusData?.cod_max_amount ??
+            settingsData.codMaxAmount ??
+            settingsData.cod_max_amount
+        );
 
-        const isClosedInMain =
-          settingsSnap.exists && settingsData.is_open === false;
-        const isClosedInStoreDoc =
-          storeStatusData !== null &&
-          (storeStatusData.isOpen === false || storeStatusData.is_open === false);
+        const resolvedMode = storeStatusData
+          ? resolveStoreMode({
+              storeMode: storeStatusData.storeMode ?? settingsData.store_mode,
+              store_mode: storeStatusData.store_mode ?? settingsData.store_mode,
+              isOpen: storeStatusData.isOpen,
+              is_open: storeStatusData.is_open ?? settingsData.is_open,
+            })
+          : resolveStoreMode({
+              store_mode: settingsSnap.exists ? settingsData.store_mode : undefined,
+              is_open: settingsSnap.exists ? settingsData.is_open : true,
+            });
 
-        if (isClosedInMain || isClosedInStoreDoc) {
+        if (resolvedMode === 'CLOSED') {
           throw new CheckoutValidationError(
             'Maaf, outlet Chescoffe sedang tutup sementara.',
+            400
+          );
+        }
+
+        if (resolvedMode === 'PICKUP_ONLY' && fulfillmentType === 'delivery') {
+          throw new CheckoutValidationError(
+            'Hujan deras / kurir penuh — saat ini khusus Ambil Sendiri (Pick-Up) dulu ya.',
             400
           );
         }
@@ -1095,25 +1180,15 @@ async function handleCheckoutPost(req: NextRequest) {
           grandTotal - safeTotalHpp - safeMoney(deliveryEval.baseShippingFee)
         );
 
-        // Anti-Fiktif COD Gate #2: Verified Account + Max Rp 100.000
+        // Anti-Fiktif COD Gate #2: Configurable COD max amount (default Rp 75.000)
         if (paymentMethod === 'cod') {
-          const codCheck = evaluateCodEligibility(
-            Boolean(userId),
+          const codCheck = evaluateCodEligibility({
             grandTotal,
-            isEmailVerified
-          );
+            isBlocked: false,
+            maxAmount: codMaxAmount,
+          });
           if (!codCheck.eligible) {
-            const msg =
-              codCheck.reason === 'over_limit'
-                ? `Pesanan di atas Rp ${COD_MAX_AMOUNT.toLocaleString('id-ID')} wajib menggunakan QRIS.`
-                : codCheck.message;
-            const status =
-              codCheck.reason === 'login_required'
-                ? 401
-                : codCheck.reason === 'verification_required'
-                  ? 403
-                  : 400;
-            throw new CheckoutValidationError(msg, status);
+            throw new CheckoutValidationError(codCheck.message, 400);
           }
         }
 
@@ -1215,6 +1290,8 @@ async function handleCheckoutPost(req: NextRequest) {
           totalSubsidy: safeTotalSubsidy,
           estimatedProfit,
           status: initialStatus,
+          payment_status: initialPaymentStatus,
+          paymentStatus: initialPaymentStatus,
           payment_method: paymentMethod,
           payment_provider: paymentMethod === 'qris' ? 'rbpay' : null,
           payment_mode: paymentMethod === 'cod' ? 'cod' : null,
@@ -1222,10 +1299,15 @@ async function handleCheckoutPost(req: NextRequest) {
             paymentMethod === 'cod' ? `COD-${orderCode}` : orderCode,
           payment_url: null,
           qris_string: null,
+          qris_image_url: null,
+          payment_expires_at: null,
+          paymentExpiresAt: null,
+          codExpiresAt: codExpiresAtMs,
           stockLockedUntil: stockLockedUntilMs,
           items_summary: verifiedItems,
           paid_at: null,
           loyalty_stamp_awarded: false,
+          stampAwarded: false,
           created_at: FieldValue.serverTimestamp(),
           updated_at: FieldValue.serverTimestamp(),
         });
@@ -1238,6 +1320,8 @@ async function handleCheckoutPost(req: NextRequest) {
           fulfillment_type: fulfillmentType,
           separate_ice: separateIce,
           payment_method: paymentMethod,
+          payment_status: initialPaymentStatus,
+          codExpiresAt: codExpiresAtMs,
           delivery_lat: fulfillmentType === 'delivery' ? lat : null,
           delivery_lng: fulfillmentType === 'delivery' ? lng : null,
           distance_km: fulfillmentType === 'delivery' ? deliveryEval.distanceKm : 0,
@@ -1291,6 +1375,7 @@ async function handleCheckoutPost(req: NextRequest) {
           billableKm: deliveryEval.billableKm,
           separateIce,
           grandTotal,
+          codMaxAmount,
           stockLockedUntilMs,
           appliedDeductions: productMutations.map((m) => ({
             productId: m.productId,
@@ -1432,9 +1517,17 @@ async function handleCheckoutPost(req: NextRequest) {
       }
     }
 
+    const paymentExpiresAtMs = payment
+      ? resolvePaymentExpiryEpochMs(payment.expired_at)
+      : null;
+
     const responsePayload = {
       order_code: txCommit.orderCode,
       status: initialStatus,
+      payment_status: initialPaymentStatus,
+      payment_expires_at: paymentExpiresAtMs,
+      cod_expires_at: codExpiresAtMs,
+      cod_max_amount: txCommit.codMaxAmount,
       fulfillment_type: fulfillmentType,
       separate_ice: txCommit.separateIce,
       payment_method: paymentMethod,
@@ -1471,11 +1564,33 @@ async function handleCheckoutPost(req: NextRequest) {
       if (payment) {
         batch.update(db.collection('orders').doc(txCommit.orderCode), {
           payment_mode: payment.mode,
+          payment_status: 'UNPAID',
+          paymentStatus: 'UNPAID',
           payment_reference: payment.reference,
           payment_url: payment.payment_url,
           qris_string: payment.qris_string,
+          qris_image_url: payment.qris_image_url,
+          payment_expires_at: paymentExpiresAtMs,
+          paymentExpiresAt: paymentExpiresAtMs,
           updated_at: FieldValue.serverTimestamp(),
         });
+        batch.set(
+          db.collection('public_tracking').doc(txCommit.orderCode),
+          {
+            payment_status: 'UNPAID',
+            payment_reference: payment.reference,
+            ...(payment.payment_url ? { payment_url: payment.payment_url } : {}),
+            ...(payment.qris_string ? { qris_string: payment.qris_string } : {}),
+            ...(payment.qris_image_url
+              ? { qris_image_url: payment.qris_image_url }
+              : {}),
+            ...(paymentExpiresAtMs
+              ? { payment_expires_at: paymentExpiresAtMs }
+              : {}),
+            updated_at: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
       }
       if (idempotencyKey) {
         batch.set(db.collection('idempotency_keys').doc(idempotencyKey), {
@@ -1491,7 +1606,41 @@ async function handleCheckoutPost(req: NextRequest) {
       console.warn('Finalize payment/idempotency write warning:', finalizeErr);
     }
 
-    if (paymentMethod === 'cod') {
+    if (paymentMethod === 'qris') {
+      // Unpaid QRIS orders are logged exclusively to audit_logs (never pushed to active admin queue)
+      void logAuditEvent({
+        category: 'ORDER',
+        action: 'QRIS_MENUNGGU_BAYAR',
+        actor: userId ?? 'guest',
+        metadata: {
+          orderCode: txCommit.orderCode,
+          grandTotal: txCommit.grandTotal,
+          fulfillmentType,
+          paymentExpiresAtMs,
+        },
+      });
+    } else if (paymentMethod === 'cod') {
+      const itemsSummary = formatItemsSummaryForWa(txCommit.verifiedItems);
+      void logAuditEvent({
+        category: 'ORDER',
+        action: 'COD_PENDING_CREATED',
+        actor: userId ?? 'guest',
+        metadata: {
+          orderCode: txCommit.orderCode,
+          grandTotal: txCommit.grandTotal,
+          fulfillmentType,
+          codExpiresAtMs,
+        },
+      });
+      void sendOrderWhatsappWebhook({
+        event: 'PENDING_COD',
+        orderCode: txCommit.orderCode,
+        customerName,
+        customerPhone: normalizedPhone,
+        trackingUrl: buildOrderTrackingUrl(txCommit.orderCode),
+        totalAmount: txCommit.grandTotal,
+        itemsSummary,
+      });
       try {
         await sendAdminPush({
           orderCode: txCommit.orderCode,
@@ -1624,23 +1773,13 @@ async function handleCheckoutPost(req: NextRequest) {
   const grandTotal = antiBoncos.grandTotal;
 
   if (paymentMethod === 'cod') {
-    const codCheck = evaluateCodEligibility(
-      Boolean(userId),
+    const codCheck = evaluateCodEligibility({
       grandTotal,
-      isEmailVerified
-    );
+      isBlocked: false,
+      maxAmount: DEFAULT_COD_MAX_AMOUNT,
+    });
     if (!codCheck.eligible) {
-      const msg =
-        codCheck.reason === 'over_limit'
-          ? `Pesanan di atas Rp ${COD_MAX_AMOUNT.toLocaleString('id-ID')} wajib menggunakan QRIS.`
-          : codCheck.message;
-      const status =
-        codCheck.reason === 'login_required'
-          ? 401
-          : codCheck.reason === 'verification_required'
-            ? 403
-            : 400;
-      return NextResponse.json({ error: msg }, { status });
+      return NextResponse.json({ error: codCheck.message }, { status: 400 });
     }
   }
 

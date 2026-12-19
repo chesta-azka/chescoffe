@@ -1,11 +1,17 @@
 'use client';
 
 import React from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useUI } from '@/context/UIContext';
+import {
+  POP_LAYOUT_EXIT,
+  REDUCED_EXIT,
+  RESPONSIVE_SPRING,
+} from '@/lib/motion';
 
 export function DynamicToast() {
+  const prefersReducedMotion = useReducedMotion();
   const { toast, dismissToast } = useUI();
 
   return (
@@ -14,14 +20,19 @@ export function DynamicToast() {
       aria-atomic="true"
       className="fixed inset-x-0 top-3 z-[60] pointer-events-none flex justify-center px-4"
     >
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="popLayout">
         {toast && (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: -18, scale: 0.92 }}
+            layout={!prefersReducedMotion}
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: -14, scale: 0.95 }
+            }
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -14, scale: 0.94 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+            exit={prefersReducedMotion ? REDUCED_EXIT : POP_LAYOUT_EXIT}
+            transition={RESPONSIVE_SPRING}
             className={`pointer-events-auto max-w-sm w-auto rounded-full px-4 py-2.5 flex items-center gap-2.5 text-xs font-medium ${
               toast.variant === 'error'
                 ? 'bg-[#881337]/92 backdrop-blur-xl border border-white/25 text-white shadow-[0_14px_34px_rgba(136,19,55,0.32),inset_0_1px_1px_rgba(255,255,255,0.28)]'

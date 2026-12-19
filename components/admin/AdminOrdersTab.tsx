@@ -5,17 +5,23 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
+  BellRing,
   Bike,
   CheckCircle2,
+  ChefHat,
   Clock,
+  CloudRain,
   Coffee,
   ExternalLink,
   Loader2,
   MapPin,
   MessageCircle,
+  Navigation,
+  PlusCircle,
   QrCode,
   Radio,
   RefreshCw,
+  ReceiptText,
   ShieldBan,
   Snowflake,
   Store,
@@ -39,6 +45,10 @@ import {
   type ExtendedStandardStatus,
   type StandardOrderStatus,
 } from '@/lib/admin-utils';
+import {
+  buildKitchenSummary,
+  buildReplaceRefundWhatsAppUrl,
+} from '@/lib/kitchen-summary';
 import { MotionButton, MotionLink } from '@/components/ui/MotionButton';
 import { SkeletonBlock } from '@/components/ui/SkeletonShimmer';
 
@@ -47,6 +57,7 @@ interface AdminOrdersTabProps {
   isLoading: boolean;
   isRefreshing?: boolean;
   updatingOrderId: string | null;
+  sendingSignalOrderCode?: string | null;
   blacklistingOrderId?: string | null;
   activeGpsOrderCode?: string | null;
   wakeLockActive?: boolean;
@@ -55,14 +66,21 @@ interface AdminOrdersTabProps {
     nextStatus: OrderStatus,
     startLiveGps?: boolean
   ) => Promise<void>;
+  onCourierSignal?: (
+    orderCode: string,
+    action: 'DELAY_5M' | 'ARRIVED_GATE'
+  ) => Promise<void>;
   onBlacklistCod?: (order: AdminOrderRecord) => Promise<void>;
   onRefreshOrders?: () => Promise<void>;
+  onOpenManualOrder?: () => void;
 }
 
 type OrderFilter =
   | 'ACTIVE'
   | 'ALL'
   | StandardOrderStatus
+  | 'PENDING_COD'
+  | 'CONFIRMED_COD'
   | 'PERLU_CEK_ADMIN'
   | 'REFUND_OR_EXPIRED';
 
@@ -70,6 +88,8 @@ const FILTER_OPTIONS: Array<{ id: OrderFilter; label: string }> = [
   { id: 'ACTIVE', label: 'Order Aktif' },
   { id: 'ALL', label: 'Semua' },
   { id: 'PERLU_CEK_ADMIN', label: 'Perlu Cek' },
+  { id: 'PENDING_COD', label: 'Konfirmasi WA COD' },
+  { id: 'CONFIRMED_COD', label: 'COD Terkonfirmasi' },
   { id: 'MENUNGGU', label: 'Menunggu' },
   { id: 'DITERIMA', label: 'Diterima' },
   { id: 'DIBUAT', label: 'Dibuat' },
@@ -93,12 +113,15 @@ export function AdminOrdersTab({
   isLoading,
   isRefreshing = false,
   updatingOrderId,
+  sendingSignalOrderCode = null,
   blacklistingOrderId = null,
   activeGpsOrderCode = null,
   wakeLockActive = false,
   onUpdateStatus,
+  onCourierSignal,
   onBlacklistCod,
   onRefreshOrders,
+  onOpenManualOrder,
 }: AdminOrdersTabProps) {
   const [activeFilter, setActiveFilter] = useState<OrderFilter>('ACTIVE');
   const [confirmBlacklistCode, setConfirmBlacklistCode] = useState<string | null>(
@@ -106,12 +129,15 @@ export function AdminOrdersTab({
   );
 
   const sortedOrders = useMemo(() => sortOrdersForAdmin(orders), [orders]);
+  const kitchenSummary = useMemo(() => buildKitchenSummary(orders), [orders]);
 
   const counts = useMemo(() => {
     const map: Record<OrderFilter, number> = {
       ACTIVE: 0,
       ALL: orders.length,
       PERLU_CEK_ADMIN: 0,
+      PENDING_COD: 0,
+      CONFIRMED_COD: 0,
       MENUNGGU: 0,
       DITERIMA: 0,
       DIBUAT: 0,
@@ -128,6 +154,9 @@ export function AdminOrdersTab({
         map.ACTIVE += 1;
       }
       const normalized = normalizeToStandardStatus(order.status);
+      if (normalized === 'BELUM_BAYAR') {
+        continue;
+      }
       if (
         normalized === 'EXPIRED' ||
         normalized === 'STOK_HABIS_REFUND' ||
@@ -177,6 +206,34 @@ export function AdminOrdersTab({
 
   return (
     <div className="space-y-4">
+      {/* Kitchen Summary Bar (MENUNGGU, DITERIMA, DIBUAT) */}
+      {kitchenSummary.entries.length > 0 && (
+        <div
+          data-testid="admin-kitchen-summary-bar"
+          className="rounded-2xl bg-[#E6F2EE] border border-[#003D29]/20 px-4 py-3 flex items-start sm:items-center gap-3"
+        >
+          <div className="w-8 h-8 rounded-xl bg-[#003D29] text-white flex items-center justify-center shrink-0">
+            <ChefHat className="w-4 h-4" strokeWidth={1.85} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#003D29]">
+              Ringkasan Dapur · {kitchenSummary.activeOrderCount} Pesanan ({kitchenSummary.totalCupCount} Item)
+            </p>
+            <p className="mt-0.5 text-xs text-[#0A1410] leading-relaxed">
+              Perlu diracik:{' '}
+              {kitchenSummary.entries.map((entry, idx) => (
+                <React.Fragment key={entry.key}>
+                  {idx > 0 && <span aria-hidden="true"> · </span>}
+                  <strong className="font-semibold text-[#002B1D]">
+                    {entry.quantity}x {entry.label}
+                  </strong>
+                </React.Fragment>
+              ))}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Status Filter Strip + Refresh Action */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 flex-1 min-w-0">
@@ -217,21 +274,35 @@ export function AdminOrdersTab({
           })}
         </div>
 
-        {onRefreshOrders && (
-          <button
-            type="button"
-            onClick={() => void onRefreshOrders()}
-            disabled={isRefreshing}
-            aria-label="Muat ulang daftar pesanan"
-            className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-              strokeWidth={1.5}
-            />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenManualOrder && (
+            <button
+              type="button"
+              onClick={onOpenManualOrder}
+              data-testid="btn-open-kasir-mini"
+              className="h-9 px-3 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Kasir Mini</span>
+            </button>
+          )}
+
+          {onRefreshOrders && (
+            <button
+              type="button"
+              onClick={() => void onRefreshOrders()}
+              disabled={isRefreshing}
+              aria-label="Muat ulang daftar pesanan"
+              className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                strokeWidth={1.5}
+              />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {filteredOrders.length === 0 ? (
@@ -265,6 +336,12 @@ export function AdminOrdersTab({
               order.order_code,
               order.customer_name,
               order.status
+            );
+            const replaceRefundWaUrl = buildReplaceRefundWhatsAppUrl(
+              order.customer_phone,
+              order.order_code,
+              order.customer_name,
+              order.items_summary.map((item) => item.product_name)
             );
             const isUpdating = updatingOrderId === order.order_code;
             const isCod = order.payment_method === 'cod';
@@ -336,6 +413,13 @@ export function AdminOrdersTab({
                           PISAH ES
                         </span>
                       )}
+
+                      {order.isManualOrder && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#003D29]/25 text-[10px] font-semibold tracking-wider uppercase bg-[#F5F7F6] text-[#003D29]">
+                          <ReceiptText className="w-3 h-3" strokeWidth={1.5} />
+                          KASIR MINI
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#4B5563]">
@@ -360,7 +444,19 @@ export function AdminOrdersTab({
                   </span>
                 </div>
 
-                {/* Alert for Late / Refund edge statuses */}
+                {/* Alert for Late / Refund / Pending COD edge statuses */}
+                {normalizedStatus === 'PENDING_COD' && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-600/30 px-3.5 py-2.5 text-xs text-[#B45309] flex items-start gap-2">
+                    <Clock
+                      className="w-4 h-4 shrink-0 mt-0.5"
+                      strokeWidth={1.5}
+                    />
+                    <span>
+                      Menunggu pembeli membalas <strong>YA</strong> di WhatsApp dalam 15 menit sebelum kopi diracik.
+                    </span>
+                  </div>
+                )}
+
                 {normalizedStatus === 'PERLU_CEK_ADMIN' && (
                   <div className="rounded-xl bg-amber-50 border border-amber-600/30 px-3.5 py-2.5 text-xs text-[#B45309] flex items-start gap-2">
                     <AlertTriangle
@@ -648,12 +744,35 @@ export function AdminOrdersTab({
                           strokeWidth={1.5}
                         />
                       ) : nextAction.nextStatus === 'KURIR_JALAN' ? (
-                        <Radio className="w-4 h-4 text-emerald-300" strokeWidth={2} />
+                        <Navigation className="w-4 h-4 text-emerald-300" strokeWidth={2} />
                       ) : (
                         <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
                       )}
                       <span>{nextAction.label}</span>
                     </MotionButton>
+                  )}
+
+                  {normalizedStatus === 'KURIR_JALAN' && !isPickup && onCourierSignal && (
+                    <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={sendingSignalOrderCode === order.order_code}
+                        onClick={() => onCourierSignal(order.order_code, 'DELAY_5M')}
+                        className="h-10 px-3 rounded-xl bg-amber-50 border border-[#B45309]/30 text-xs font-semibold text-[#B45309] hover:bg-amber-100/80 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+                      >
+                        <CloudRain className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>Hujan / Macet (+5 mnt)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sendingSignalOrderCode === order.order_code}
+                        onClick={() => onCourierSignal(order.order_code, 'ARRIVED_GATE')}
+                        className="h-10 px-3 rounded-xl bg-[#E6F2EE] border border-[#003D29]/30 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+                      >
+                        <BellRing className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>Kurir di Depan</span>
+                      </button>
+                    </div>
                   )}
 
                   {normalizedStatus === 'PERLU_CEK_ADMIN' && (
@@ -679,47 +798,65 @@ export function AdminOrdersTab({
                     </MotionLink>
                   )}
 
-                  {isCod && onBlacklistCod && (
-                    confirmBlacklistCode === order.order_code ? (
-                      <div className="w-full rounded-xl bg-red-50 border border-[#B91C1C]/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="text-[#B91C1C] font-medium">
-                          Blokir COD untuk +{order.customer_phone}?
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setConfirmBlacklistCode(null)}
-                            className="h-8 px-3 rounded-lg bg-white border border-[#E5E7EB] text-[#4B5563] font-medium cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            disabled={blacklistingOrderId === order.order_code}
-                            onClick={async () => {
-                              await onBlacklistCod(order);
-                              setConfirmBlacklistCode(null);
-                            }}
-                            className="h-8 px-3 rounded-lg bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            {blacklistingOrderId === order.order_code && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            )}
-                            <span>Ya, Blacklist COD</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBlacklistCode(order.order_code)}
-                        className="h-11 px-3.5 rounded-xl bg-white border border-[#B91C1C]/30 text-xs font-semibold text-[#B91C1C] hover:bg-red-50 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  {normalizedStatus !== 'SELESAI' &&
+                    normalizedStatus !== 'EXPIRED' &&
+                    normalizedStatus !== 'DIBATALKAN' && (
+                      <a
+                        href={replaceRefundWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid={`wa-replace-refund-${order.order_code}`}
+                        className="h-11 px-3.5 rounded-xl bg-amber-50 border border-[#B45309]/30 text-xs font-semibold text-[#B45309] hover:bg-amber-100/80 transition-colors inline-flex items-center justify-center gap-1.5"
                       >
-                        <ShieldBan className="w-4 h-4" strokeWidth={1.5} />
-                        <span>Blacklist COD</span>
-                      </button>
-                    )
-                  )}
+                        <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
+                        <span>Ganti Rasa / Refund</span>
+                      </a>
+                    )}
+
+                  {isCod &&
+                    onBlacklistCod &&
+                    normalizedStatus !== 'DIBATALKAN' &&
+                    normalizedStatus !== 'EXPIRED' && (
+                      confirmBlacklistCode === order.order_code ? (
+                        <div className="w-full rounded-xl bg-red-50 border border-[#B91C1C]/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-[#B91C1C] font-medium">
+                            Tandai fiktif, batalkan order &amp; blokir COD untuk +{order.customer_phone}?
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmBlacklistCode(null)}
+                              className="h-8 px-3 rounded-lg bg-white border border-[#E5E7EB] text-[#4B5563] font-medium cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={blacklistingOrderId === order.order_code}
+                              onClick={async () => {
+                                await onBlacklistCod(order);
+                                setConfirmBlacklistCode(null);
+                              }}
+                              className="h-8 px-3 rounded-lg bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              {blacklistingOrderId === order.order_code && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              )}
+                              <span>Ya, Tandai Fiktif</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBlacklistCode(order.order_code)}
+                          className="h-11 px-3.5 rounded-xl bg-white border border-[#B91C1C]/30 text-xs font-semibold text-[#B91C1C] hover:bg-red-50 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldBan className="w-4 h-4" strokeWidth={1.5} />
+                          <span>Tandai Fiktif</span>
+                        </button>
+                      )
+                    )}
 
                   {normalizedStatus === 'SELESAI' && (
                     <div className="w-full flex items-center justify-between text-xs text-[#003D29] bg-[#E6F2EE] border border-[#003D29]/25 rounded-xl px-3.5 py-2.5">

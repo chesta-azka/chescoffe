@@ -55,13 +55,21 @@ export interface AdminOrderRecord {
   shipping_subsidy_amount?: number;
   delivery_fee: number;
   grand_total: number;
+  courier_tip?: number;
   totalHpp?: number;
   totalSubsidy?: number;
   estimatedProfit?: number;
   status: OrderStatus;
   payment_method: string;
+  payment_status?: string;
+  paymentStatus?: string;
+  codExpiresAt?: number | null;
+  arrivedAtGate?: boolean;
+  courierArrivedAtGate?: boolean;
+  isManualOrder?: boolean;
   deliveryProofPhoto?: string | null;
   loyalty_stamp_awarded?: boolean;
+  stampAwarded?: boolean;
   items_summary: AdminOrderItem[];
   created_at_ms: number;
   updated_at_ms: number;
@@ -181,6 +189,14 @@ export function mapRawOrderToAdminRecord(
     shipping_subsidy_amount: Number(data.shipping_subsidy_amount ?? 0),
     delivery_fee: Number(data.delivery_fee ?? 0),
     grand_total: Number(data.grand_total ?? 0),
+    courier_tip:
+      typeof data.courier_tip === 'number'
+        ? data.courier_tip
+        : typeof data.courierTip === 'number'
+          ? data.courierTip
+          : typeof data.tip_amount === 'number'
+            ? data.tip_amount
+            : 0,
     totalHpp: typeof data.totalHpp === 'number' ? data.totalHpp : undefined,
     totalSubsidy:
       typeof data.totalSubsidy === 'number' ? data.totalSubsidy : undefined,
@@ -190,11 +206,31 @@ export function mapRawOrderToAdminRecord(
         : undefined,
     status: (data.status as OrderStatus) ?? 'MENUNGGU',
     payment_method: String(data.payment_method ?? 'qris'),
+    payment_status:
+      typeof data.payment_status === 'string'
+        ? data.payment_status
+        : typeof data.paymentStatus === 'string'
+          ? data.paymentStatus
+          : undefined,
+    paymentStatus:
+      typeof data.paymentStatus === 'string'
+        ? data.paymentStatus
+        : typeof data.payment_status === 'string'
+          ? data.payment_status
+          : undefined,
+    codExpiresAt:
+      typeof data.codExpiresAt === 'number' ? data.codExpiresAt : null,
+    arrivedAtGate: Boolean(data.arrivedAtGate ?? data.courierArrivedAtGate),
+    courierArrivedAtGate: Boolean(data.courierArrivedAtGate ?? data.arrivedAtGate),
+    isManualOrder: Boolean(data.isManualOrder),
     deliveryProofPhoto:
       typeof data.deliveryProofPhoto === 'string'
         ? data.deliveryProofPhoto
         : null,
-    loyalty_stamp_awarded: Boolean(data.loyalty_stamp_awarded),
+    loyalty_stamp_awarded: Boolean(
+      data.loyalty_stamp_awarded ?? data.stampAwarded
+    ),
+    stampAwarded: Boolean(data.stampAwarded ?? data.loyalty_stamp_awarded),
     items_summary: items,
     created_at_ms: extractEpochMs(
       data.created_at_ms ?? data.created_at ?? data.createdAt ?? data.updated_at
@@ -246,6 +282,9 @@ export interface NextStatusAction {
 
 export type ExtendedStandardStatus =
   | StandardOrderStatus
+  | 'BELUM_BAYAR'
+  | 'PENDING_COD'
+  | 'CONFIRMED_COD'
   | 'DIBATALKAN'
   | 'EXPIRED'
   | 'PERLU_CEK_ADMIN'
@@ -255,9 +294,15 @@ export function normalizeToStandardStatus(
   status: OrderStatus | string
 ): ExtendedStandardStatus {
   switch (status) {
-    case 'MENUNGGU':
+    case 'BELUM_BAYAR':
     case 'MENUNGGU_PEMBAYARAN':
     case 'pending_payment':
+      return 'BELUM_BAYAR';
+    case 'PENDING_COD':
+      return 'PENDING_COD';
+    case 'CONFIRMED_COD':
+      return 'CONFIRMED_COD';
+    case 'MENUNGGU':
       return 'MENUNGGU';
     case 'PAID':
     case 'DITERIMA':
@@ -290,6 +335,7 @@ export function normalizeToStandardStatus(
     case 'STOK_HABIS_REFUND':
       return 'STOK_HABIS_REFUND';
     case 'DIBATALKAN':
+    case 'CANCELLED':
     case 'cancelled':
       return 'DIBATALKAN';
     default:
@@ -300,6 +346,8 @@ export function normalizeToStandardStatus(
 export function isActiveAdminOrderStatus(status: OrderStatus | string): boolean {
   const normalized = normalizeToStandardStatus(status);
   return (
+    normalized === 'PENDING_COD' ||
+    normalized === 'CONFIRMED_COD' ||
     normalized === 'MENUNGGU' ||
     normalized === 'DITERIMA' ||
     normalized === 'DIBUAT' ||
@@ -319,6 +367,7 @@ export function getNextOrderStatusAction(
   switch (normalized) {
     case 'MENUNGGU':
     case 'DITERIMA':
+    case 'CONFIRMED_COD':
     case 'PERLU_CEK_ADMIN':
       return { nextStatus: 'DIBUAT', label: 'Terima & Racik' };
     case 'DIBUAT':
@@ -339,6 +388,7 @@ export function getNextOrderStatusAction(
 
 const PAID_OR_ACTIVE_STATUSES: ReadonlySet<string> = new Set([
   'PAID',
+  'CONFIRMED_COD',
   'DITERIMA',
   'DIBUAT',
   'SIAP_ANTAR',
@@ -358,8 +408,69 @@ const PAID_OR_ACTIVE_STATUSES: ReadonlySet<string> = new Set([
   'completed',
 ]);
 
+export function isUnpaidQrisOrder(
+  order: Pick<
+    AdminOrderRecord,
+    'status' | 'payment_method' | 'payment_status' | 'paymentStatus'
+  >
+): boolean {
+  const statusUpper = String(order.status ?? '').toUpperCase();
+  if (statusUpper === 'PENDING_COD') {
+    return false;
+  }
+  if (
+    statusUpper === 'BELUM_BAYAR' ||
+    statusUpper === 'MENUNGGU_PEMBAYARAN' ||
+    statusUpper === 'PENDING_PAYMENT'
+  ) {
+    return true;
+  }
+
+  const methodLower = String(order.payment_method ?? '').toLowerCase();
+  const paymentStatusUpper = String(
+    order.payment_status ?? order.paymentStatus ?? ''
+  ).toUpperCase();
+
+  if (
+    methodLower === 'qris' &&
+    paymentStatusUpper === 'UNPAID' &&
+    !PAID_OR_ACTIVE_STATUSES.has(order.status) &&
+    statusUpper !== 'EXPIRED' &&
+    statusUpper !== 'DIBATALKAN' &&
+    statusUpper !== 'CANCELLED'
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function getOrderStatusMeta(status: OrderStatus | string): OrderStatusMeta {
   switch (normalizeToStandardStatus(status)) {
+    case 'BELUM_BAYAR':
+      return {
+        label: 'Belum Bayar',
+        textClass: 'text-[#B45309]',
+        bgClass: 'bg-amber-50',
+        borderClass: 'border-amber-600/30',
+        dotClass: 'bg-[#B45309]',
+      };
+    case 'PENDING_COD':
+      return {
+        label: 'Konfirmasi WA COD',
+        textClass: 'text-[#B45309]',
+        bgClass: 'bg-amber-50',
+        borderClass: 'border-amber-600/30',
+        dotClass: 'bg-[#B45309]',
+      };
+    case 'CONFIRMED_COD':
+      return {
+        label: 'COD Terkonfirmasi',
+        textClass: 'text-[#003D29]',
+        bgClass: 'bg-[#E6F2EE]',
+        borderClass: 'border-[#003D29]/25',
+        dotClass: 'bg-[#003D29]',
+      };
     case 'MENUNGGU':
       return {
         label: 'Menunggu',
@@ -456,6 +567,7 @@ export function isIncomingOrderStatus(status: OrderStatus | string): boolean {
   const normalized = normalizeToStandardStatus(status);
   return (
     normalized === 'DITERIMA' ||
+    normalized === 'CONFIRMED_COD' ||
     normalized === 'MENUNGGU' ||
     normalized === 'PERLU_CEK_ADMIN'
   );
@@ -471,7 +583,8 @@ export function sortOrdersForAdmin(
   const priority = (status: OrderStatus): number => {
     const normalized = normalizeToStandardStatus(status);
     if (normalized === 'PERLU_CEK_ADMIN') return 0;
-    if (normalized === 'DITERIMA') return 1;
+    if (normalized === 'DITERIMA' || normalized === 'CONFIRMED_COD') return 1;
+    if (normalized === 'PENDING_COD') return 2;
     if (normalized === 'MENUNGGU') return 2;
     if (normalized === 'DIBUAT') return 3;
     if (normalized === 'SIAP_ANTAR') return 4;
@@ -510,12 +623,19 @@ export function computeTodaySummary(
   let pendingPackCount = 0;
 
   for (const order of orders) {
+    if (isUnpaidQrisOrder(order)) {
+      continue;
+    }
     const normalized = normalizeToStandardStatus(order.status);
     if (normalized === 'KURIR_JALAN' || normalized === 'DITERIMA_KURIR') {
       onDeliveryCount += 1;
     }
 
-    if (normalized === 'DITERIMA' || normalized === 'DIBUAT') {
+    if (
+      normalized === 'DITERIMA' ||
+      normalized === 'CONFIRMED_COD' ||
+      normalized === 'DIBUAT'
+    ) {
       pendingPackCount += 1;
     }
 
@@ -586,8 +706,11 @@ export function computeProfitDashboardMetrics(
 
   for (const order of orders) {
     if (order.created_at_ms < windowStartMs) continue;
+    if (isUnpaidQrisOrder(order)) continue;
     const normalized = normalizeToStandardStatus(order.status);
     if (
+      normalized === 'BELUM_BAYAR' ||
+      normalized === 'PENDING_COD' ||
       normalized === 'MENUNGGU' ||
       normalized === 'EXPIRED' ||
       normalized === 'DIBATALKAN' ||

@@ -3,6 +3,9 @@ import type { OrderStatus } from '@/types';
 export const ORDER_CODE_PATTERN = /^(CHES|CHS)-[A-Z0-9]{4,10}$/;
 
 export const ALLOWED_ADMIN_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  'BELUM_BAYAR',
+  'PENDING_COD',
+  'CONFIRMED_COD',
   'MENUNGGU',
   'DITERIMA',
   'DIBUAT',
@@ -12,6 +15,7 @@ export const ALLOWED_ADMIN_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'KURIR_JALAN',
   'SELESAI',
   'DIBATALKAN',
+  'CANCELLED',
   'EXPIRED',
   'PERLU_CEK_ADMIN',
   'STOK_HABIS_REFUND',
@@ -25,6 +29,7 @@ export const ALLOWED_ADMIN_STATUSES: ReadonlySet<OrderStatus> = new Set([
 const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   'SELESAI',
   'DIBATALKAN',
+  'CANCELLED',
   'EXPIRED',
   'STOK_HABIS_REFUND',
   'completed',
@@ -33,12 +38,15 @@ const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
 
 function getStageRank(status: string): number {
   switch (status) {
+    case 'BELUM_BAYAR':
+    case 'PENDING_COD':
     case 'MENUNGGU':
     case 'MENUNGGU_PEMBAYARAN':
     case 'pending_payment':
     case 'PERLU_CEK_ADMIN':
       return 0;
     case 'PAID':
+    case 'CONFIRMED_COD':
     case 'DITERIMA':
     case 'PESANAN_MASUK':
     case 'confirmed':
@@ -74,7 +82,7 @@ export interface TransitionValidationResult {
  * Validates that an admin status transition is logically safe:
  * - Rejects unknown statuses
  * - Allows idempotent re-application of the same status
- * - Prevents mutating orders already in terminal states (SELESAI / DIBATALKAN / EXPIRED / STOK_HABIS_REFUND)
+ * - Prevents mutating orders already in terminal states (SELESAI / DIBATALKAN / CANCELLED / EXPIRED / STOK_HABIS_REFUND)
  * - Allows forward progression across the 4-phase pipeline (DIBUAT -> SIAP_ANTAR/SIAP_DIAMBIL -> KURIR_JALAN -> SELESAI)
  * - Allows admin emergency cancellation / refund from non-terminal states
  */
@@ -99,6 +107,7 @@ export function validateAdminStatusTransition(
 
   if (
     nextStatus === 'DIBATALKAN' ||
+    nextStatus === 'CANCELLED' ||
     nextStatus === 'STOK_HABIS_REFUND' ||
     nextStatus === 'EXPIRED'
   ) {

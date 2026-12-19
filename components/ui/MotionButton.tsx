@@ -2,8 +2,8 @@
 
 import React from 'react';
 import Link, { type LinkProps } from 'next/link';
-import { motion, type HTMLMotionProps } from 'framer-motion';
-import { BUTTON_HOVER_TRANSITION, BUTTON_TAP_SPRING } from '@/lib/motion';
+import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
+import { BUTTON_HOVER_TRANSITION, RESPONSIVE_SPRING } from '@/lib/motion';
 
 export interface MotionButtonProps
   extends Omit<HTMLMotionProps<'button'>, 'whileTap' | 'whileHover'> {
@@ -24,14 +24,20 @@ export const MotionButton = React.forwardRef<
   },
   ref
 ) {
+  const prefersReducedMotion = useReducedMotion();
+
   return (
     <motion.button
       ref={ref}
       type={type}
       disabled={disabled}
-      whileTap={disabled ? undefined : { scale: 0.96, transition: BUTTON_TAP_SPRING }}
+      whileTap={
+        disabled || prefersReducedMotion
+          ? undefined
+          : { scale: 0.97, transition: RESPONSIVE_SPRING }
+      }
       whileHover={
-        disabled || disableHoverScale
+        disabled || disableHoverScale || prefersReducedMotion
           ? undefined
           : { scale: 1.015, transition: BUTTON_HOVER_TRANSITION }
       }
@@ -60,11 +66,17 @@ export function MotionLink({
   children,
   ...props
 }: MotionLinkProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   return (
     <MotionNextLink
-      whileTap={{ scale: 0.96, transition: BUTTON_TAP_SPRING }}
+      whileTap={
+        prefersReducedMotion
+          ? undefined
+          : { scale: 0.97, transition: RESPONSIVE_SPRING }
+      }
       whileHover={
-        disableHoverScale
+        disableHoverScale || prefersReducedMotion
           ? undefined
           : { scale: 1.015, transition: BUTTON_HOVER_TRANSITION }
       }

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, PackageSearch, X } from 'lucide-react';
@@ -14,6 +15,11 @@ import { MotionButton } from '@/components/ui/MotionButton';
 
 export function TrackOrderModal() {
   const { isTrackModalOpen, closeTrackModal } = useUI();
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   useEffect(() => {
     if (!isTrackModalOpen) return;
@@ -26,10 +32,13 @@ export function TrackOrderModal() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isTrackModalOpen, closeTrackModal]);
 
-  return (
+  if (!isClient) return null;
+
+  return createPortal(
     <AnimatePresence>
       {isTrackModalOpen && <TrackOrderModalContent onClose={closeTrackModal} />}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 
@@ -56,7 +65,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="track-order-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
     >
       <motion.div
         initial={{ opacity: 0 }}
@@ -64,7 +73,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
         exit={{ opacity: 0 }}
         transition={BACKDROP_TRANSITION}
         onClick={onClose}
-        className="fixed inset-0 bg-[#0A1410]/45 backdrop-blur-md"
+        className="fixed inset-0 z-[55] bg-[#0A1410]/45 backdrop-blur-md"
       />
 
       <motion.div
@@ -73,7 +82,7 @@ function TrackOrderModalContent({ onClose }: { onClose: () => void }) {
         animate="visible"
         exit="exit"
         style={{ transformOrigin: 'center' }}
-        className="relative z-10 w-full max-w-[440px] bg-[#F5F7F6] border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,61,41,0.16)]"
+        className="relative z-[60] w-full max-w-[440px] bg-[#F5F7F6] border border-[#E5E7EB] rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,61,41,0.16)]"
       >
         <div className="px-6 pt-5 pb-4 bg-white border-b border-[#E5E7EB] flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">

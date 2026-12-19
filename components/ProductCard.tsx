@@ -2,10 +2,13 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import { Check, Coffee, Plus } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { Coffee, Minus, Plus } from 'lucide-react';
 import type { Product } from '@/types';
+import { useCart } from '@/context/CartContext';
 import { formatRupiah } from '@/lib/cart-utils';
 import { optimizeCloudinaryUrl } from '@/lib/imageToWebp';
+import { RESPONSIVE_SPRING } from '@/lib/motion';
 import {
   getBestVariantDiscountPercent,
   getDefaultVariantForProduct,
@@ -31,8 +34,9 @@ export function ProductCard({
   isStoreClosed = false,
   compact = false,
 }: ProductCardProps) {
+  const prefersReducedMotion = useReducedMotion();
+  const { items, isHydrated, updateQuantity } = useCart();
   const [imgError, setImgError] = useState(false);
-  const [justAdded, setJustAdded] = useState(false);
 
   const stockCount =
     typeof product.stock === 'number' && Number.isFinite(product.stock)
@@ -47,7 +51,8 @@ export function ProductCard({
     (Array.isArray(product.variants) &&
       product.variants.length > 0 &&
       activeVariantsCount === 0);
-  const isDisabled = isOutOfStock || isStoreClosed;
+  const isDisabled = isOutOfStock;
+  void isStoreClosed;
   const isLowStock = !isOutOfStock && stockCount !== null && stockCount <= 5;
   const lowestPrice = getLowestAvailableVariantPrice(product);
   const defaultVariant = getDefaultVariantForProduct(product);
@@ -64,16 +69,44 @@ export function ProductCard({
     product.images?.[0] || product.image_url
   );
 
+  // Match any existing cart item for this product to drive the Morph button -> stepper pill
+  const matchingCartItem = isHydrated
+    ? (items.find(
+        (item) =>
+          item.product_id === product.id &&
+          item.variant_id === defaultVariant.id &&
+          item.selected_addons.length === 0 &&
+          !item.note
+      ) ??
+      items.find((item) => item.product_id === product.id) ??
+      null)
+    : null;
+
+  const inCartQty = matchingCartItem?.quantity ?? 0;
+
   const handleInstantAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isDisabled) return;
     if (onQuickAdd) {
       onQuickAdd(product);
-      setJustAdded(true);
-      window.setTimeout(() => setJustAdded(false), 1200);
     } else {
       onSelect(product);
     }
+  };
+
+  const handleDecrement = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!matchingCartItem) return;
+    updateQuantity(matchingCartItem.cart_item_id, matchingCartItem.quantity - 1);
+  };
+
+  const handleIncrement = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!matchingCartItem) {
+      handleInstantAdd(e);
+      return;
+    }
+    updateQuantity(matchingCartItem.cart_item_id, matchingCartItem.quantity + 1);
   };
 
   return (
@@ -93,15 +126,15 @@ export function ProductCard({
           ? `Pilih ${product.name}, mulai ${formatRupiah(lowestPrice)}`
           : `${product.name}, Habis`
       }
-      className={`group w-full h-full text-left glass-card-list rounded-[22px] ${
-        compact ? 'p-3' : 'p-3.5'
+      className={`group w-full h-full text-left glass-card-list rounded-[24px] ${
+        compact ? 'p-3.5' : 'p-4'
       } flex flex-col transition-all duration-200 ${
         isDisabled
           ? 'opacity-70 cursor-not-allowed'
-          : 'hover:border-[#003D29]/40 hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,61,41,0.09)] active:scale-[0.98] cursor-pointer'
+          : 'hover:border-[#003D29]/40 hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,61,41,0.09)] cursor-pointer'
       }`}
     >
-      <div className="relative w-full aspect-square rounded-[16px] overflow-hidden bg-[#F5F7F6] border border-black/5 shrink-0">
+      <div className="relative w-full aspect-square rounded-[18px] overflow-hidden bg-[#F5F7F6] border border-black/5 shrink-0">
         {!imgError && coverImage ? (
           <Image
             src={coverImage}
@@ -119,7 +152,7 @@ export function ProductCard({
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-[#003D29]/50 bg-[#E6F2EE]">
-            <Coffee className="w-7 h-7" strokeWidth={1.5} />
+            <Coffee className="w-7 h-7" strokeWidth={1.75} />
           </div>
         )}
 
@@ -144,34 +177,42 @@ export function ProductCard({
 
       <div className="mt-3 flex-1 flex flex-col">
         {showCategoryLabel && (
-          <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-[#003D29]">
+          <span className="text-[11px] font-medium tracking-wide uppercase text-[#003D29]">
             {product.category}
           </span>
         )}
 
-        <h3 className="mt-1 text-sm sm:text-[15px] font-bold tracking-[-0.02em] text-[#0A1410] leading-snug line-clamp-2">
+        <h3 className="mt-1 text-sm sm:text-[15px] tracking-tight font-bold leading-tight text-[#0A1410] line-clamp-2">
           {product.name}
         </h3>
 
         {!compact && (
-          <p className="mt-1 text-xs leading-[1.5] text-[#4B5563] line-clamp-2">
+          <p className="mt-1.5 text-xs font-medium tracking-wide text-neutral-500 leading-relaxed line-clamp-2">
             {product.description}
           </p>
         )}
 
-        <div className="mt-auto pt-3 flex items-end justify-between gap-2">
+        <motion.div
+          layout={!prefersReducedMotion}
+          transition={RESPONSIVE_SPRING}
+          className={`mt-auto pt-3 flex gap-2 ${
+            inCartQty > 0
+              ? 'flex-col items-stretch sm:flex-row sm:items-end sm:justify-between'
+              : 'items-end justify-between'
+          }`}
+        >
           <div className="min-w-0">
             {compareAtPrice ? (
               <p className="font-mono tabular-nums text-[11px] text-[#9CA3AF] line-through leading-none mb-0.5">
                 {formatRupiah(compareAtPrice)}
               </p>
             ) : activeVariantsCount > 1 && !isOutOfStock ? (
-              <p className="text-[10px] font-medium text-[#4B5563] leading-none mb-1">
+              <p className="text-[11px] font-medium tracking-wide text-neutral-500 leading-none mb-1 whitespace-nowrap">
                 {activeVariantsCount} ukuran
               </p>
             ) : null}
             <span
-              className={`font-mono tabular-nums text-sm font-bold ${
+              className={`font-mono tabular-nums text-sm font-bold whitespace-nowrap ${
                 !isOutOfStock ? 'text-[#0A1410]' : 'text-[#4B5563]'
               }`}
             >
@@ -180,29 +221,63 @@ export function ProductCard({
           </div>
 
           {!isOutOfStock ? (
-            <button
-              type="button"
-              disabled={isDisabled}
-              onClick={handleInstantAdd}
-              aria-label={`Tambah cepat ${product.name} ke keranjang`}
-              className={`w-9 h-9 rounded-full transition-all flex items-center justify-center shrink-0 active:scale-95 cursor-pointer ${
-                justAdded
-                  ? 'bg-[#003D29] text-white shadow-sm'
-                  : 'bg-[#E6F2EE] text-[#003D29] hover:bg-[#003D29] hover:text-white'
-              }`}
+            <motion.div
+              layout={!prefersReducedMotion}
+              transition={RESPONSIVE_SPRING}
+              className={inCartQty > 0 ? 'w-full sm:w-auto shrink-0' : 'shrink-0'}
+              onClick={(e) => e.stopPropagation()}
             >
-              {justAdded ? (
-                <Check className="w-4 h-4" strokeWidth={2.25} />
+              {inCartQty > 0 ? (
+                <motion.div
+                  layout={!prefersReducedMotion}
+                  transition={RESPONSIVE_SPRING}
+                  data-testid={`product-stepper-${product.id}`}
+                  className="h-9 px-1.5 rounded-full bg-[#003D29] text-white flex sm:inline-flex w-full sm:w-auto items-center justify-between sm:justify-center gap-1 shadow-[0_6px_16px_rgba(0,61,41,0.22)]"
+                >
+                  <motion.button
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                    onClick={handleDecrement}
+                    aria-label={`Kurangi ${product.name}`}
+                    className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                  </motion.button>
+                  <span className="min-w-[20px] text-center font-mono tabular-nums text-xs font-bold">
+                    {inCartQty}
+                  </span>
+                  <motion.button
+                    type="button"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+                    onClick={handleIncrement}
+                    aria-label={`Tambah ${product.name}`}
+                    className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                  </motion.button>
+                </motion.div>
               ) : (
-                <Plus className="w-4 h-4" strokeWidth={2} />
+                <motion.button
+                  layout={!prefersReducedMotion}
+                  type="button"
+                  disabled={isDisabled}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                  transition={RESPONSIVE_SPRING}
+                  onClick={handleInstantAdd}
+                  data-testid={`product-quick-add-${product.id}`}
+                  aria-label={`Tambah cepat ${product.name} ke keranjang`}
+                  className="w-9 h-9 rounded-full bg-[#E6F2EE] text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2} />
+                </motion.button>
               )}
-            </button>
+            </motion.div>
           ) : (
-            <span className="text-[11px] font-semibold text-[#B91C1C]">
-              Stok Kosong
+            <span className="text-[11px] font-semibold text-[#B91C1C] whitespace-nowrap shrink-0">
+              Habis
             </span>
           )}
-        </div>
+        </motion.div>
       </div>
     </div>
   );

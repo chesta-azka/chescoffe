@@ -12,6 +12,7 @@ export const DEFAULT_FIRST_BUYER_PROMO = {
 export const NON_COUNTING_ORDER_STATUSES: ReadonlySet<string> = new Set([
   'EXPIRED',
   'DIBATALKAN',
+  'CANCELLED',
   'cancelled',
   'STOK_HABIS_REFUND',
 ]);

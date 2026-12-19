@@ -1,18 +1,22 @@
 'use client';
 
 import React from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronUp, ShoppingBag } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
 import { formatRupiah } from '@/lib/cart-utils';
 import {
   CART_BADGE_POP_TRANSITION,
-  CONTEXTUAL_POPOVER_VARIANTS,
+  POP_LAYOUT_EXIT,
+  REDUCED_EXIT,
+  RESPONSIVE_SPRING,
 } from '@/lib/motion';
 import { MotionButton } from '@/components/ui/MotionButton';
+import { RollingNumber } from '@/components/ui/RollingNumber';
 
 export function FloatingCartBar() {
+  const prefersReducedMotion = useReducedMotion();
   const {
     itemCount,
     subtotal,
@@ -23,13 +27,18 @@ export function FloatingCartBar() {
   const { openCart, isCartOpen } = useUI();
 
   return (
-    <AnimatePresence>
+    <AnimatePresence mode="popLayout">
       {isHydrated && itemCount > 0 && !isCartOpen && (
         <motion.div
-          variants={CONTEXTUAL_POPOVER_VARIANTS}
-          initial="hidden"
-          animate="visible"
-          exit="exit"
+          key="floating-cart-bar"
+          initial={
+            prefersReducedMotion
+              ? { opacity: 0 }
+              : { opacity: 0, y: 16, scale: 0.96 }
+          }
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={prefersReducedMotion ? REDUCED_EXIT : POP_LAYOUT_EXIT}
+          transition={RESPONSIVE_SPRING}
           style={{ transformOrigin: 'bottom right' }}
           className="md:hidden fixed bottom-4 inset-x-4 z-30 origin-bottom-right"
         >
@@ -42,13 +51,13 @@ export function FloatingCartBar() {
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-4 h-4 text-white" strokeWidth={1.5} />
+                <ShoppingBag className="w-4 h-4 text-white" strokeWidth={1.75} />
               </div>
               <div className="text-left min-w-0">
                 <div className="flex items-center gap-1.5 text-[11px] text-[#E6F2EE]">
                   <motion.span
                     key={itemCount}
-                    initial={{ scale: 1.25 }}
+                    initial={prefersReducedMotion ? false : { scale: 1.2 }}
                     animate={{ scale: 1 }}
                     transition={CART_BADGE_POP_TRANSITION}
                     className="font-mono tabular-nums font-semibold text-white inline-block"
@@ -65,8 +74,8 @@ export function FloatingCartBar() {
                   )}
                 </div>
                 <div className="flex items-baseline gap-2 mt-0.5">
-                  <span className="font-mono tabular-nums text-sm font-semibold text-white whitespace-nowrap">
-                    {formatRupiah(finalTotal)}
+                  <span className="font-mono tabular-nums text-sm font-bold text-white whitespace-nowrap">
+                    <RollingNumber value={finalTotal} prefix="Rp " />
                   </span>
                   {isMemberDiscountActive && subtotal > finalTotal && (
                     <span className="font-mono tabular-nums text-[11px] text-[#E6F2EE]/75 line-through whitespace-nowrap">
@@ -77,9 +86,9 @@ export function FloatingCartBar() {
               </div>
             </div>
 
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[-0.01em] text-white shrink-0 pl-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-tight text-white shrink-0 pl-2">
               Lihat Keranjang
-              <ChevronUp className="w-4 h-4" strokeWidth={1.5} />
+              <ChevronUp className="w-4 h-4" strokeWidth={2} />
             </span>
           </MotionButton>
         </motion.div>

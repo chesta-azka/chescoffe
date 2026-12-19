@@ -149,6 +149,13 @@ export function buildPublicTrackingPayload(input: {
   fulfillment_type?: 'delivery' | 'pickup';
   separate_ice?: boolean;
   payment_method?: string;
+  payment_status?: string | null;
+  payment_reference?: string | null;
+  payment_url?: string | null;
+  qris_string?: string | null;
+  qris_image_url?: string | null;
+  payment_expires_at?: number | null;
+  codExpiresAt?: number | null;
   delivery_lat?: number | null;
   delivery_lng?: number | null;
   distance_km?: number | null;
@@ -165,6 +172,12 @@ export function buildPublicTrackingPayload(input: {
   delivery_fee?: number;
   grand_total: number;
   deliveryProofPhoto?: string | null;
+  courierNote?: string | null;
+  courierDelayMinutes?: number | null;
+  courierNoteUpdatedAt?: number | null;
+  arrivedAtGate?: boolean;
+  courierArrivedAtGate?: boolean;
+  courierArrivedAtGateAt?: number | null;
   items_summary: SanitizedTrackingItem[];
 }): Record<string, unknown> {
   const isPickup = input.fulfillment_type === 'pickup';
@@ -201,6 +214,11 @@ export function buildPublicTrackingPayload(input: {
     status: input.status,
     durationSeconds: safeDurationSeconds,
     distanceKm: safeDistanceKm,
+    extraDelayMinutes:
+      typeof input.courierDelayMinutes === 'number' &&
+      Number.isFinite(input.courierDelayMinutes)
+        ? input.courierDelayMinutes
+        : 0,
   });
 
   const payload: Record<string, unknown> = {
@@ -256,8 +274,72 @@ export function buildPublicTrackingPayload(input: {
   if (typeof input.payment_method === 'string' && input.payment_method.trim()) {
     payload.payment_method = input.payment_method.trim();
   }
+  if (typeof input.payment_status === 'string' && input.payment_status.trim()) {
+    payload.payment_status = input.payment_status.trim();
+  }
+  const showQrisFields =
+    input.payment_method === 'qris' &&
+    (input.status === 'BELUM_BAYAR' || input.status === 'EXPIRED');
+  if (showQrisFields) {
+    if (
+      typeof input.payment_reference === 'string' &&
+      input.payment_reference.trim()
+    ) {
+      payload.payment_reference = input.payment_reference.trim();
+    }
+    if (typeof input.payment_url === 'string' && input.payment_url.trim()) {
+      payload.payment_url = input.payment_url.trim();
+    }
+    if (typeof input.qris_string === 'string' && input.qris_string.trim()) {
+      payload.qris_string = input.qris_string.trim();
+    }
+    if (
+      typeof input.qris_image_url === 'string' &&
+      input.qris_image_url.trim()
+    ) {
+      payload.qris_image_url = input.qris_image_url.trim();
+    }
+    if (
+      typeof input.payment_expires_at === 'number' &&
+      Number.isFinite(input.payment_expires_at)
+    ) {
+      payload.payment_expires_at = input.payment_expires_at;
+    }
+  }
   if (typeof input.deliveryProofPhoto === 'string' && input.deliveryProofPhoto.trim()) {
     payload.deliveryProofPhoto = input.deliveryProofPhoto.trim();
+  }
+  if (typeof input.courierNote === 'string' && input.courierNote.trim()) {
+    payload.courierNote = input.courierNote.trim().slice(0, 120);
+  }
+  if (
+    typeof input.courierDelayMinutes === 'number' &&
+    Number.isFinite(input.courierDelayMinutes) &&
+    input.courierDelayMinutes > 0
+  ) {
+    payload.courierDelayMinutes = Math.round(input.courierDelayMinutes);
+  }
+  if (
+    typeof input.courierNoteUpdatedAt === 'number' &&
+    Number.isFinite(input.courierNoteUpdatedAt)
+  ) {
+    payload.courierNoteUpdatedAt = input.courierNoteUpdatedAt;
+  }
+  if (
+    typeof input.codExpiresAt === 'number' &&
+    Number.isFinite(input.codExpiresAt)
+  ) {
+    payload.codExpiresAt = input.codExpiresAt;
+  }
+  if (input.courierArrivedAtGate === true || input.arrivedAtGate === true) {
+    payload.courierArrivedAtGate = true;
+    payload.arrivedAtGate = true;
+  }
+  if (
+    typeof input.courierArrivedAtGateAt === 'number' &&
+    Number.isFinite(input.courierArrivedAtGateAt)
+  ) {
+    payload.courierArrivedAtGateAt = input.courierArrivedAtGateAt;
   }
 
   return payload;
@@ -272,11 +354,14 @@ export function getTrackingStepIndex(
   fulfillmentType: 'delivery' | 'pickup' = 'delivery'
 ): number {
   switch (status) {
+    case 'BELUM_BAYAR':
+    case 'PENDING_COD':
     case 'MENUNGGU':
     case 'MENUNGGU_PEMBAYARAN':
     case 'pending_payment':
     case 'PERLU_CEK_ADMIN':
       return 0;
+    case 'CONFIRMED_COD':
     case 'DITERIMA':
     case 'PESANAN_MASUK':
     case 'confirmed':
@@ -299,6 +384,7 @@ export function getTrackingStepIndex(
     case 'completed':
       return fulfillmentType === 'pickup' ? 4 : 5;
     case 'DIBATALKAN':
+    case 'CANCELLED':
     case 'cancelled':
     case 'EXPIRED':
     case 'STOK_HABIS_REFUND':

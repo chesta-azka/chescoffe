@@ -8,7 +8,12 @@ export type SugarLevelOption =
   | 'No Sugar'
   | 'Normal';
 
-export type IceLevelOption = 'Normal Ice' | 'Less Ice' | 'Pisah Es';
+export type IceLevelOption =
+  | 'Normal'
+  | 'Normal Ice'
+  | 'Less Ice'
+  | 'No Ice'
+  | 'Pisah Es';
 
 export type ProductVariantId = 'cup' | '250ml' | '1liter';
 
@@ -83,6 +88,9 @@ export interface CartItem {
 }
 
 export type OrderStatus =
+  | 'BELUM_BAYAR'
+  | 'PENDING_COD'
+  | 'CONFIRMED_COD'
   | 'PAID'
   | 'MENUNGGU'
   | 'DITERIMA'
@@ -93,6 +101,7 @@ export type OrderStatus =
   | 'KURIR_JALAN'
   | 'SELESAI'
   | 'DIBATALKAN'
+  | 'CANCELLED'
   | 'EXPIRED'
   | 'PERLU_CEK_ADMIN'
   | 'STOK_HABIS_REFUND'
@@ -143,20 +152,36 @@ export interface Order {
   shipping_subsidy_amount?: number;
   delivery_fee: number;
   grand_total: number;
+  courier_tip?: number;
   totalHpp?: number;
   totalSubsidy?: number;
   estimatedProfit?: number;
   status: OrderStatus;
   payment_method: 'qris' | 'cod' | 'cash' | 'ewallet';
+  payment_status?: 'UNPAID' | 'PAID' | 'COD_PENDING' | string;
+  paymentStatus?: 'UNPAID' | 'PAID' | 'COD_PENDING' | string;
   payment_provider?: 'rbpay';
   payment_reference?: string;
   payment_url?: string | null;
   qris_string?: string | null;
+  qris_image_url?: string | null;
+  payment_expires_at?: string | number | null;
+  paymentExpiresAt?: number | null;
+  codExpiresAt?: number | null;
   stockLockedUntil?: number | null;
   paid_at?: string | null;
   deliveryProofPhoto?: string | null;
+  courierNote?: string | null;
+  courierDelayMinutes?: number;
+  courierNoteUpdatedAt?: number | null;
+  arrivedAtGate?: boolean;
+  courierArrivedAtGate?: boolean;
+  courierArrivedAtGateAt?: number | null;
+  isManualOrder?: boolean;
+  fiktifMarkedAt?: number | null;
   completedAt?: string | null;
   loyalty_stamp_awarded?: boolean;
+  stampAwarded?: boolean;
   gift?: GiftOrderMeta | null;
   extra_crystal_ice?: boolean;
   crystal_ice_fee?: number;
@@ -243,11 +268,14 @@ export interface Voucher {
   updated_at?: string;
 }
 
+export type StoreMode = 'OPEN' | 'PICKUP_ONLY' | 'CLOSED';
+
 export interface StoreSettings {
   id: string;
   store_name: string;
   tagline: string;
   is_open: boolean;
+  store_mode?: StoreMode;
   open_hour: string;
   close_hour: string;
   address: string;
@@ -266,6 +294,7 @@ export interface StoreSettings {
   first_buyer_promo_value?: number;
   first_buyer_promo_max_discount?: number;
   admin_whatsapp?: string;
+  cod_max_amount?: number;
   announcement?: string;
   updated_at?: string;
 }
@@ -277,6 +306,8 @@ export interface CourierLocation {
   lat: number;
   lng: number;
   heading?: number | null;
+  speed?: number | null;
+  accuracy?: number | null;
   speed_kmh?: number;
   distance_remaining_km?: number;
   eta_minutes?: number;

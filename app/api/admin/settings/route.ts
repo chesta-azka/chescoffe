@@ -10,8 +10,10 @@ import {
   isValidIndonesianWhatsApp,
   normalizeIndonesianPhone,
 } from '@/lib/shipping';
+import { isStoreOpenFromMode, parseStoreMode } from '@/lib/store-mode';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function PATCH(req: NextRequest) {
   const auth = await verifyAdminRequest(req);
@@ -76,8 +78,13 @@ export async function PATCH(req: NextRequest) {
     updated_at: FieldValue.serverTimestamp(),
   };
 
-  if (typeof body.is_open === 'boolean') {
+  const parsedMode = parseStoreMode(body.store_mode ?? body.storeMode);
+  if (parsedMode) {
+    updatePayload.store_mode = parsedMode;
+    updatePayload.is_open = isStoreOpenFromMode(parsedMode);
+  } else if (typeof body.is_open === 'boolean') {
     updatePayload.is_open = body.is_open;
+    updatePayload.store_mode = body.is_open ? 'OPEN' : 'CLOSED';
   }
 
   if (body.delivery_per_km_fee !== undefined) {
@@ -190,6 +197,17 @@ export async function PATCH(req: NextRequest) {
     updatePayload.first_buyer_promo_max_discount = Math.round(maxDisc);
   }
 
+  if (body.cod_max_amount !== undefined || body.codMaxAmount !== undefined) {
+    const rawCodMax = Number(body.cod_max_amount ?? body.codMaxAmount);
+    if (!Number.isFinite(rawCodMax) || rawCodMax < 10000 || rawCodMax > 1000000) {
+      return NextResponse.json(
+        { error: 'Batas maksimal COD harus antara Rp 10.000 hingga Rp 1.000.000.' },
+        { status: 400 }
+      );
+    }
+    updatePayload.cod_max_amount = Math.round(rawCodMax);
+  }
+
   try {
     const writes: Promise<unknown>[] = [
       adminDb
@@ -198,14 +216,28 @@ export async function PATCH(req: NextRequest) {
         .set(updatePayload, { merge: true }),
     ];
 
-    if (typeof body.is_open === 'boolean') {
+    if (
+      typeof updatePayload.is_open === 'boolean' ||
+      typeof updatePayload.cod_max_amount === 'number'
+    ) {
       writes.push(
         adminDb
           .collection('settings')
           .doc('store')
           .set(
             {
-              isOpen: body.is_open,
+              ...(typeof updatePayload.is_open === 'boolean'
+                ? {
+                    isOpen: updatePayload.is_open,
+                    storeMode: updatePayload.store_mode,
+                  }
+                : {}),
+              ...(typeof updatePayload.cod_max_amount === 'number'
+                ? {
+                    codMaxAmount: updatePayload.cod_max_amount,
+                    cod_max_amount: updatePayload.cod_max_amount,
+                  }
+                : {}),
               updated_at: FieldValue.serverTimestamp(),
             },
             { merge: true }
@@ -218,14 +250,17 @@ export async function PATCH(req: NextRequest) {
     void logAuditEvent({
       category: 'ADMIN',
       action:
-        typeof body.is_open === 'boolean'
-          ? body.is_open
-            ? 'STORE_OPENED'
-            : 'STORE_CLOSED'
+        typeof updatePayload.is_open === 'boolean'
+          ? updatePayload.store_mode === 'PICKUP_ONLY'
+            ? 'STORE_PICKUP_ONLY'
+            : updatePayload.is_open
+              ? 'STORE_OPENED'
+              : 'STORE_CLOSED'
           : 'STORE_SETTINGS_UPDATED',
       actor: auth.admin.email,
       metadata: {
-        is_open: typeof body.is_open === 'boolean' ? body.is_open : undefined,
+        is_open: typeof updatePayload.is_open === 'boolean' ? updatePayload.is_open : undefined,
+        store_mode: typeof updatePayload.store_mode === 'string' ? updatePayload.store_mode : undefined,
         changedFields: Object.keys(updatePayload).filter((k) => k !== 'updated_at').join(', '),
       },
     });

@@ -154,9 +154,23 @@ export function AdminReviewsTab() {
       )}
 
       {loading ? (
-        <div className="bg-white border border-black/5 rounded-2xl p-8 text-center text-xs text-[#4B5563]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#003D29] mx-auto mb-2" />
-          Memuat ulasan pelanggan...
+        <div aria-busy="true" aria-label="Menyiapkan ulasan pelanggan" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="bg-white border border-black/5 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-full chescoffe-shimmer" />
+                  <div className="space-y-1.5">
+                    <div className="h-3.5 w-28 rounded-md chescoffe-shimmer" />
+                    <div className="h-3 w-20 rounded-md chescoffe-shimmer" />
+                  </div>
+                </div>
+                <div className="h-5 w-16 rounded-md chescoffe-shimmer" />
+              </div>
+              <div className="h-3.5 w-full rounded-md chescoffe-shimmer" />
+              <div className="h-3.5 w-3/4 rounded-md chescoffe-shimmer" />
+            </div>
+          ))}
         </div>
       ) : reviews.length === 0 ? (
         <div className="bg-white border border-black/5 rounded-2xl p-10 text-center space-y-2.5">

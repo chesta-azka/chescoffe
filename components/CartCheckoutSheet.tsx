@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   Coffee,
@@ -22,8 +22,16 @@ import {
   loadGuestProfileFromStorage,
   saveGuestProfileToStorage,
 } from '@/lib/guest-profile';
-import { BACKDROP_TRANSITION, MOBILE_SHEET_VARIANTS } from '@/lib/motion';
+import {
+  BACKDROP_TRANSITION,
+  MOBILE_SHEET_VARIANTS,
+  POP_LAYOUT_EXIT,
+  REDUCED_EXIT,
+  REDUCED_SHEET_VARIANTS,
+  RESPONSIVE_SPRING,
+} from '@/lib/motion';
 import { MotionButton } from '@/components/ui/MotionButton';
+import { RollingNumber } from '@/components/ui/RollingNumber';
 import type { StoreSettings } from '@/types';
 
 interface CartCheckoutSheetProps {
@@ -38,6 +46,7 @@ export function CartCheckoutSheet({
   storeSettings,
 }: CartCheckoutSheetProps) {
   const router = useRouter();
+  const prefersReducedMotion = useReducedMotion();
   const { user, isMember, isSigningIn, signInWithGoogle } = useAuth();
   const {
     items,
@@ -60,14 +69,33 @@ export function CartCheckoutSheet({
 
   useEffect(() => {
     if (!isOpen) return;
+    const timer = window.setTimeout(() => {
+      const saved = loadGuestProfileFromStorage();
+      if (saved) {
+        if (saved.name && !hasEditedName && !customerName) {
+          setCustomerName(saved.name);
+          setHasEditedName(true);
+        }
+        if (saved.phone && !customerPhone) {
+          setCustomerPhone(saved.phone);
+        }
+        if (saved.address && !deliveryAddress) {
+          setDeliveryAddress(saved.address);
+        }
+      }
+    }, 0);
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose, hasEditedName, customerName, customerPhone, deliveryAddress]);
 
   const potentialMemberSavings = Math.round(subtotal * 0.1);
 
@@ -114,11 +142,15 @@ export function CartCheckoutSheet({
           />
 
           <motion.div
-            variants={MOBILE_SHEET_VARIANTS}
+            variants={
+              prefersReducedMotion
+                ? REDUCED_SHEET_VARIANTS
+                : MOBILE_SHEET_VARIANTS
+            }
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="relative z-10 w-full max-w-[480px] max-h-[92vh] origin-bottom bg-[#F5F7F6] border-t border-x border-black/5 rounded-t-3xl flex flex-col overflow-hidden"
+            className="relative z-10 w-full max-w-[480px] max-h-[92vh] origin-bottom bg-[#F5F7F6] border-t border-x border-black/5 rounded-t-[28px] flex flex-col overflow-hidden"
           >
             <div className="flex justify-center pt-2.5 pb-1 shrink-0">
               <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
@@ -172,102 +204,116 @@ export function CartCheckoutSheet({
                 onSubmit={handleProceedToCheckout}
                 className="flex-1 overflow-y-auto px-5 py-4 space-y-5 pb-safe"
               >
-                <div className="space-y-2.5">
-                  {items.map((item) => {
-                    const addonLabels = item.selected_addons.map((a) => a.label);
-                    const specs = [
-                      item.temperature,
-                      item.sugar_level,
-                      ...addonLabels,
-                    ].join(' · ');
+                <div className="space-y-3">
+                  <AnimatePresence mode="popLayout">
+                    {items.map((item) => {
+                      const addonLabels = item.selected_addons.map(
+                        (a) => a.label
+                      );
+                      const specs = [
+                        item.temperature,
+                        item.sugar_level,
+                        item.ice_level,
+                        ...addonLabels,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
 
-                    return (
-                      <div
-                        key={item.cart_item_id}
-                        className="bg-white border border-black/5 rounded-2xl p-3 flex gap-3"
-                      >
-                        <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-[#F5F7F6] shrink-0">
-                          {item.product_image ? (
-                            <Image
-                              src={item.product_image}
-                              alt={item.product_name}
-                              fill
-                              sizes="56px"
-                              referrerPolicy="no-referrer"
-                              className="object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[#4B5563]">
-                              <Coffee className="w-4 h-4" strokeWidth={1.5} />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-[13px] font-semibold text-[#0A1410] truncate">
-                              {item.product_name}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => removeItem(item.cart_item_id)}
-                              aria-label={`Hapus ${item.product_name}`}
-                              className="text-[#4B5563] hover:text-[#B91C1C] transition-colors p-0.5 shrink-0 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
+                      return (
+                        <motion.div
+                          key={item.cart_item_id}
+                          layout={!prefersReducedMotion}
+                          exit={
+                            prefersReducedMotion
+                              ? REDUCED_EXIT
+                              : POP_LAYOUT_EXIT
+                          }
+                          transition={RESPONSIVE_SPRING}
+                          className="bg-white border border-black/5 rounded-2xl p-4 flex gap-3"
+                        >
+                          <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-[#F5F7F6] shrink-0">
+                            {item.product_image ? (
+                              <Image
+                                src={item.product_image}
+                                alt={item.product_name}
+                                fill
+                                sizes="56px"
+                                referrerPolicy="no-referrer"
+                                className="object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-[#4B5563]">
+                                <Coffee className="w-4 h-4" strokeWidth={1.75} />
+                              </div>
+                            )}
                           </div>
 
-                          <p className="text-[11px] text-[#4B5563] mt-0.5">
-                            {specs}
-                          </p>
-                          {item.note && (
-                            <p className="text-[11px] text-[#4B5563] italic mt-0.5 truncate">
-                              Catatan: {item.note}
-                            </p>
-                          )}
-
-                          <div className="mt-2.5 flex items-center justify-between gap-2">
-                            <span className="font-mono tabular-nums text-xs font-semibold text-[#0A1410]">
-                              {formatRupiah(item.line_total)}
-                            </span>
-
-                            <div className="flex items-center h-8 rounded-lg border border-black/10 bg-[#F5F7F6]">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-[13px] font-bold tracking-tight text-[#0A1410] truncate">
+                                {item.product_name}
+                              </p>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  updateQuantity(
-                                    item.cart_item_id,
-                                    item.quantity - 1
-                                  )
-                                }
-                                aria-label={`Kurangi ${item.product_name}`}
-                                className="w-7 h-full flex items-center justify-center text-[#0A1410] cursor-pointer"
+                                onClick={() => removeItem(item.cart_item_id)}
+                                aria-label={`Hapus ${item.product_name}`}
+                                className="text-[#4B5563] hover:text-[#B91C1C] transition-colors p-0.5 shrink-0 cursor-pointer"
                               >
-                                <Minus className="w-3 h-3" strokeWidth={1.5} />
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
                               </button>
-                              <span className="w-6 text-center font-mono tabular-nums text-xs font-medium text-[#0A1410]">
-                                {item.quantity}
+                            </div>
+
+                            <p className="text-xs font-medium tracking-wide text-neutral-500 mt-0.5">
+                              {specs}
+                            </p>
+                            {item.note && (
+                              <p className="text-[11px] text-[#4B5563] italic mt-0.5 truncate">
+                                Catatan: {item.note}
+                              </p>
+                            )}
+
+                            <div className="mt-2.5 flex items-center justify-between gap-2">
+                              <span className="font-mono tabular-nums text-xs font-bold text-[#0A1410]">
+                                {formatRupiah(item.line_total)}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateQuantity(
-                                    item.cart_item_id,
-                                    item.quantity + 1
-                                  )
-                                }
-                                aria-label={`Tambah ${item.product_name}`}
-                                className="w-7 h-full flex items-center justify-center text-[#0A1410] cursor-pointer"
-                              >
-                                <Plus className="w-3 h-3" strokeWidth={1.5} />
-                              </button>
+
+                              <div className="flex items-center h-8 rounded-full border border-black/10 bg-[#F5F7F6] px-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuantity(
+                                      item.cart_item_id,
+                                      item.quantity - 1
+                                    )
+                                  }
+                                  aria-label={`Kurangi ${item.product_name}`}
+                                  className="w-7 h-7 flex items-center justify-center text-[#0A1410] cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" strokeWidth={2} />
+                                </button>
+                                <span className="w-6 text-center font-mono tabular-nums text-xs font-bold text-[#0A1410]">
+                                  {item.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuantity(
+                                      item.cart_item_id,
+                                      item.quantity + 1
+                                    )
+                                  }
+                                  aria-label={`Tambah ${item.product_name}`}
+                                  className="w-7 h-7 flex items-center justify-center text-[#0A1410] cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" strokeWidth={2} />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
                 </div>
 
                 {!isMember && potentialMemberSavings > 0 && (
@@ -358,21 +404,21 @@ export function CartCheckoutSheet({
                   <div className="flex justify-between text-[#4B5563]">
                     <span>Subtotal ({itemCount} item)</span>
                     <span className="font-mono tabular-nums text-[#0A1410]">
-                      {formatRupiah(subtotal)}
+                      <RollingNumber value={subtotal} prefix="Rp " />
                     </span>
                   </div>
                   {isMember && discountAmount > 0 && (
                     <div className="flex justify-between text-[#003D29]">
                       <span>Diskon Member 10%</span>
                       <span className="font-mono tabular-nums font-medium">
-                        -{formatRupiah(discountAmount)}
+                        -<RollingNumber value={discountAmount} prefix="Rp " />
                       </span>
                     </div>
                   )}
-                  <div className="pt-2.5 border-t border-black/5 flex justify-between items-baseline text-sm font-semibold text-[#0A1410]">
+                  <div className="pt-2.5 border-t border-black/5 flex justify-between items-baseline text-sm font-bold text-[#0A1410]">
                     <span>Estimasi Total</span>
-                    <span className="font-mono tabular-nums text-base">
-                      {formatRupiah(finalTotal)}
+                    <span className="font-mono tabular-nums text-base text-[#003D29]">
+                      <RollingNumber value={finalTotal} prefix="Rp " />
                     </span>
                   </div>
                 </div>

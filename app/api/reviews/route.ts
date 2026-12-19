@@ -14,6 +14,8 @@ import { logAuditEvent } from '@/lib/auditLog';
 import type { PublicCustomerReview } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();

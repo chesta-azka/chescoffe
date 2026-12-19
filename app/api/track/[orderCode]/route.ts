@@ -5,6 +5,8 @@ import { buildPublicTrackingPayload, isValidOrderCodeFormat } from '@/lib/tracki
 import type { OrderStatus } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 function toEpochMs(value: unknown): number {
   if (value instanceof Timestamp) return value.toMillis();
@@ -63,6 +65,30 @@ export async function GET(
           typeof data.payment_method === 'string'
             ? data.payment_method
             : undefined,
+        payment_status:
+          typeof data.payment_status === 'string'
+            ? data.payment_status
+            : typeof data.paymentStatus === 'string'
+              ? data.paymentStatus
+              : null,
+        payment_reference:
+          typeof data.payment_reference === 'string'
+            ? data.payment_reference
+            : null,
+        payment_url:
+          typeof data.payment_url === 'string' ? data.payment_url : null,
+        qris_string:
+          typeof data.qris_string === 'string' ? data.qris_string : null,
+        qris_image_url:
+          typeof data.qris_image_url === 'string' ? data.qris_image_url : null,
+        payment_expires_at:
+          typeof data.payment_expires_at === 'number'
+            ? data.payment_expires_at
+            : typeof data.paymentExpiresAt === 'number'
+              ? data.paymentExpiresAt
+              : null,
+        codExpiresAt:
+          typeof data.codExpiresAt === 'number' ? data.codExpiresAt : null,
         delivery_lat:
           typeof data.delivery_lat === 'number' ? data.delivery_lat : null,
         delivery_lng:
@@ -73,6 +99,21 @@ export async function GET(
           typeof data.travel_duration_seconds === 'number'
             ? data.travel_duration_seconds
             : null,
+        ...(typeof data.courierDelayMinutes !== 'number' &&
+        (data.status === 'MENUNGGU' ||
+          data.status === 'PENDING_COD' ||
+          data.status === 'CONFIRMED_COD' ||
+          data.status === 'DITERIMA' ||
+          data.status === 'DIBUAT') &&
+        typeof data.eta_min_minutes === 'number' &&
+        typeof data.eta_max_minutes === 'number'
+          ? {
+              eta_min_minutes: data.eta_min_minutes,
+              eta_max_minutes: data.eta_max_minutes,
+              eta_label:
+                typeof data.eta_label === 'string' ? data.eta_label : null,
+            }
+          : {}),
         subtotal: Number(data.subtotal ?? 0),
         member_discount_amount: Number(data.member_discount_amount ?? 0),
         free_drink_discount_amount: Number(
@@ -83,6 +124,24 @@ export async function GET(
         deliveryProofPhoto:
           typeof data.deliveryProofPhoto === 'string'
             ? data.deliveryProofPhoto
+            : null,
+        courierNote:
+          typeof data.courierNote === 'string' ? data.courierNote : null,
+        courierDelayMinutes:
+          typeof data.courierDelayMinutes === 'number'
+            ? data.courierDelayMinutes
+            : null,
+        courierNoteUpdatedAt:
+          typeof data.courierNoteUpdatedAt === 'number'
+            ? data.courierNoteUpdatedAt
+            : null,
+        arrivedAtGate: Boolean(data.arrivedAtGate ?? data.courierArrivedAtGate),
+        courierArrivedAtGate: Boolean(
+          data.courierArrivedAtGate ?? data.arrivedAtGate
+        ),
+        courierArrivedAtGateAt:
+          typeof data.courierArrivedAtGateAt === 'number'
+            ? data.courierArrivedAtGateAt
             : null,
         items_summary: Array.isArray(data.items_summary)
           ? data.items_summary
@@ -116,7 +175,17 @@ export async function GET(
       );
     }
 
-    const orderSnap = await adminDb.collection('orders').doc(orderCode).get();
+    let orderSnap = await adminDb.collection('orders').doc(orderCode).get();
+    if (!orderSnap.exists) {
+      const fallbackSnap = await adminDb
+        .collection('orders')
+        .where('order_code', '==', orderCode)
+        .limit(1)
+        .get();
+      if (!fallbackSnap.empty) {
+        orderSnap = fallbackSnap.docs[0];
+      }
+    }
     if (!orderSnap.exists) {
       return NextResponse.json(
         { error: 'Pesanan tidak ditemukan.' },
@@ -134,6 +203,26 @@ export async function GET(
       separate_ice: Boolean(raw.separate_ice),
       payment_method:
         typeof raw.payment_method === 'string' ? raw.payment_method : undefined,
+      payment_status:
+        typeof raw.payment_status === 'string'
+          ? raw.payment_status
+          : typeof raw.paymentStatus === 'string'
+            ? raw.paymentStatus
+            : null,
+      payment_reference:
+        typeof raw.payment_reference === 'string' ? raw.payment_reference : null,
+      payment_url: typeof raw.payment_url === 'string' ? raw.payment_url : null,
+      qris_string: typeof raw.qris_string === 'string' ? raw.qris_string : null,
+      qris_image_url:
+        typeof raw.qris_image_url === 'string' ? raw.qris_image_url : null,
+      payment_expires_at:
+        typeof raw.payment_expires_at === 'number'
+          ? raw.payment_expires_at
+          : typeof raw.paymentExpiresAt === 'number'
+            ? raw.paymentExpiresAt
+            : null,
+      codExpiresAt:
+        typeof raw.codExpiresAt === 'number' ? raw.codExpiresAt : null,
       delivery_lat:
         typeof raw.delivery_lat === 'number' ? raw.delivery_lat : null,
       delivery_lng:
@@ -143,6 +232,21 @@ export async function GET(
         typeof raw.travel_duration_seconds === 'number'
           ? raw.travel_duration_seconds
           : null,
+      ...(typeof raw.courierDelayMinutes !== 'number' &&
+      (raw.status === 'MENUNGGU' ||
+        raw.status === 'PENDING_COD' ||
+        raw.status === 'CONFIRMED_COD' ||
+        raw.status === 'DITERIMA' ||
+        raw.status === 'DIBUAT') &&
+      typeof raw.eta_min_minutes === 'number' &&
+      typeof raw.eta_max_minutes === 'number'
+        ? {
+            eta_min_minutes: raw.eta_min_minutes,
+            eta_max_minutes: raw.eta_max_minutes,
+            eta_label:
+              typeof raw.eta_label === 'string' ? raw.eta_label : null,
+          }
+        : {}),
       subtotal: Number(raw.subtotal ?? 0),
       member_discount_amount: Number(raw.member_discount_amount ?? 0),
       free_drink_discount_amount: Number(raw.free_drink_discount_amount ?? 0),
@@ -151,6 +255,24 @@ export async function GET(
       deliveryProofPhoto:
         typeof raw.deliveryProofPhoto === 'string'
           ? raw.deliveryProofPhoto
+          : null,
+      courierNote:
+        typeof raw.courierNote === 'string' ? raw.courierNote : null,
+      courierDelayMinutes:
+        typeof raw.courierDelayMinutes === 'number'
+          ? raw.courierDelayMinutes
+          : null,
+      courierNoteUpdatedAt:
+        typeof raw.courierNoteUpdatedAt === 'number'
+          ? raw.courierNoteUpdatedAt
+          : null,
+      arrivedAtGate: Boolean(raw.arrivedAtGate ?? raw.courierArrivedAtGate),
+      courierArrivedAtGate: Boolean(
+        raw.courierArrivedAtGate ?? raw.arrivedAtGate
+      ),
+      courierArrivedAtGateAt:
+        typeof raw.courierArrivedAtGateAt === 'number'
+          ? raw.courierArrivedAtGateAt
           : null,
       items_summary: Array.isArray(raw.items_summary) ? raw.items_summary : [],
     });

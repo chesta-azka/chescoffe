@@ -220,9 +220,7 @@ export function LoyaltyCard({ compact = false }: LoyaltyCardProps) {
         <div className="space-y-2.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
             <p className="text-sm font-semibold text-[#0A1410]">
-              {loading
-                ? 'Memuat progres stempel loyalitas...'
-                : progress.progressText}
+              {progress.progressText}
             </p>
             <span className="text-xs font-medium text-[#003D29] bg-[#E6F2EE] px-2.5 py-1 rounded-lg self-start sm:self-auto whitespace-nowrap">
               Bonus 2 Stempel Awal FREE

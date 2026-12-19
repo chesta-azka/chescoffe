@@ -166,20 +166,25 @@ export async function compressDeliveryProofImage(
 }
 
 /**
- * Validates strictly image/webp <= 500KB and uploads delivery proof to Cloudinary if configured.
- * Otherwise returns the lightweight WebP data URL (<80KB) for Firestore storage.
+ * Validates strictly image/webp <= 500KB and uploads delivery proof to Cloudinary if configured,
+ * retrying up to `maxAttempts` (default 3) on weak cellular signal before falling back cleanly
+ * to the lightweight WebP data URL (<80KB) so proof photos are never lost.
  */
 export async function resolveDeliveryProofPhotoUrl(
   compressedDataUrl: string,
-  webpFile?: File | null
+  webpFile?: File | null,
+  options?: {
+    maxAttempts?: number;
+    onAttempt?: (attempt: number, total: number) => void;
+  }
 ): Promise<string> {
   if (!isCloudinaryConfigured()) {
     return compressedDataUrl;
   }
 
-  try {
-    let fileToUpload = webpFile ?? null;
-    if (!fileToUpload) {
+  let fileToUpload = webpFile ?? null;
+  if (!fileToUpload) {
+    try {
       const blob = await (await fetch(compressedDataUrl)).blob();
       if (blob.type.toLowerCase() !== 'image/webp') {
         return compressedDataUrl;
@@ -187,13 +192,27 @@ export async function resolveDeliveryProofPhotoUrl(
       fileToUpload = new File([blob], 'delivery-proof.webp', {
         type: 'image/webp',
       });
+    } catch {
+      return compressedDataUrl;
     }
-    const uploaded = await uploadWebpToCloudinary(
-      fileToUpload,
-      'chescoffe/delivery-proofs'
-    );
-    return optimizeCloudinaryUrl(uploaded.url);
-  } catch {
-    return compressedDataUrl;
   }
+
+  const maxAttempts = Math.max(1, Math.min(5, options?.maxAttempts ?? 3));
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      options?.onAttempt?.(attempt, maxAttempts);
+      const uploaded = await uploadWebpToCloudinary(
+        fileToUpload,
+        'chescoffe/delivery-proofs'
+      );
+      return optimizeCloudinaryUrl(uploaded.url);
+    } catch {
+      if (attempt < maxAttempts) {
+        const delayMs = 600 * attempt;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+
+  return compressedDataUrl;
 }

@@ -44,30 +44,26 @@ test('guest profile auto-save and hydrate roundtrip cleanly using chescoffe_gues
   });
 });
 
-test('evaluateCodEligibility enforces Login-Only and <= Rp 100.000 Anti-Fiktif policy', () => {
-  assert.equal(COD_MAX_AMOUNT, 100000);
+test('evaluateCodEligibility enforces cod_blacklist and configurable max COD amount (default Rp 75.000)', () => {
+  assert.equal(COD_MAX_AMOUNT, 75000);
 
-  const guest = evaluateCodEligibility(false, 45000);
-  assert.equal(guest.eligible, false);
-  assert.equal(guest.reason, 'login_required');
-  assert.match(guest.message, /Login untuk mengaktifkan COD/i);
+  const blocked = evaluateCodEligibility({ grandTotal: 35000, isBlocked: true });
+  assert.equal(blocked.eligible, false);
+  assert.equal(blocked.reason, 'blocked');
+  assert.match(blocked.message, /wajib pembayaran di awal/i);
 
-  const over = evaluateCodEligibility(true, 105000);
+  const over = evaluateCodEligibility({ grandTotal: 80000 });
   assert.equal(over.eligible, false);
   assert.equal(over.reason, 'over_limit');
-  assert.match(over.message, /100\.000/);
+  assert.match(over.message, /75\.000/);
 
-  const boundary = evaluateCodEligibility(true, 100000);
+  const boundary = evaluateCodEligibility({ grandTotal: 75000 });
   assert.equal(boundary.eligible, true);
   assert.equal(boundary.reason, 'ok');
 
-  const unverified = evaluateCodEligibility(true, 38000, false);
-  assert.equal(unverified.eligible, false);
-  assert.equal(unverified.reason, 'verification_required');
-  assert.match(unverified.message, /Verifikasi email Anda/i);
-
-  const ok = evaluateCodEligibility(true, 38000, true);
-  assert.equal(ok.eligible, true);
+  const customLimitOk = evaluateCodEligibility({ grandTotal: 90000, maxAmount: 100000 });
+  assert.equal(customLimitOk.eligible, true);
+  assert.equal(customLimitOk.maxAmount, 100000);
 });
 
 test('calculateFreeDrinkDiscount deducts 1 beverage unit price only when voucher is available and toggled on', () => {

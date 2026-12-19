@@ -614,9 +614,14 @@ export function AdminBannersTab() {
       )}
 
       {loading ? (
-        <div className="bg-white border border-black/5 rounded-2xl p-8 text-center text-xs text-[#4B5563]">
-          <Loader2 className="w-5 h-5 animate-spin text-[#003D29] mx-auto mb-2" />
-          Memuat banner promo...
+        <div aria-busy="true" aria-label="Menyiapkan banner promo" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Array.from({ length: 2 }).map((_, idx) => (
+            <div key={idx} className="bg-white border border-black/5 rounded-2xl overflow-hidden p-4 space-y-3">
+              <div className="aspect-[16/7] w-full rounded-xl chescoffe-shimmer" />
+              <div className="h-4 w-44 rounded-md chescoffe-shimmer" />
+              <div className="h-3 w-64 rounded-md chescoffe-shimmer" />
+            </div>
+          ))}
         </div>
       ) : banners.length === 0 ? (
         <div className="bg-white border border-black/5 rounded-2xl p-10 text-center space-y-3 shadow-[0_4px_20px_rgba(0,61,41,0.05)]">

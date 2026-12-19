@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Image from 'next/image';
-import { LogIn, LogOut } from 'lucide-react';
+import { Loader2, LogIn, LogOut } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import type { StoreSettings } from '@/types';
 
@@ -40,10 +40,18 @@ export function StoreHeader({
         ) : (
           <span
             className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-              storeSettings.is_open ? 'text-[#003D29]' : 'text-[#B91C1C]'
+              storeSettings.store_mode === 'PICKUP_ONLY'
+                ? 'text-amber-700'
+                : storeSettings.is_open
+                  ? 'text-[#003D29]'
+                  : 'text-[#B91C1C]'
             }`}
           >
-            {storeSettings.is_open ? 'Buka' : 'Tutup'}
+            {storeSettings.store_mode === 'PICKUP_ONLY'
+              ? 'Pick-Up Only'
+              : storeSettings.is_open
+                ? 'Buka'
+                : 'Tutup'}
           </span>
         )}
       </div>
@@ -89,8 +97,12 @@ export function StoreHeader({
             disabled={isSigningIn}
             className="h-9 px-3 rounded-lg bg-white border border-[#E5E5E0] text-xs font-medium text-[#0A1410] hover:bg-[#F5F7F6] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
           >
-            <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
-            {isSigningIn ? 'Memuat...' : 'Masuk Google'}
+            {isSigningIn ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+            ) : (
+              <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
+            )}
+            <span>{isSigningIn ? 'Masuk...' : 'Masuk Google'}</span>
           </button>
         )}
       </div>

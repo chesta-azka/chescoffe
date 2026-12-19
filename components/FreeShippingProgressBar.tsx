@@ -52,7 +52,7 @@ export function FreeShippingProgressBar({
             <p className="text-xs font-semibold text-emerald-900 leading-snug">
               Selamat! Kamu dapat{' '}
               <span className="font-bold text-emerald-700">GRATIS ONGKIR</span>{' '}
-              (0–4 km) 🎉
+              (0–4 km)
             </p>
           ) : (
             <p className="text-xs text-[#0A1410] leading-snug">

@@ -13,6 +13,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  CloudRain,
   Coffee,
   Copy,
   Download,
@@ -27,6 +28,7 @@ import {
   Percent,
   Plus,
   QrCode,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Snowflake,
@@ -39,11 +41,15 @@ import { motion } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
 import { useCart } from '@/context/CartContext';
 import { useStoreCatalog } from '@/hooks/useStoreCatalog';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import { formatItemOptionsSummary, formatRupiah } from '@/lib/cart-utils';
 import { formatDistanceKm, isValidIndonesianWhatsApp } from '@/lib/shipping';
 import {
+  COD_MAX_AMOUNT,
   calculateFreeDrinkDiscount,
   evaluateCodEligibility,
+  loadGuestProfileFromStorage,
+  saveGuestProfileToStorage,
 } from '@/lib/guest-profile';
 import {
   DEFAULT_PICKUP_GATE,
@@ -66,6 +72,7 @@ import {
 import { POPOVER_TRANSITION } from '@/lib/motion';
 import {
   buildOrderItemSummaryText,
+  saveLastReorderItems,
   saveOrderHistoryEntry,
 } from '@/lib/order-history';
 import { useUI } from '@/context/UIContext';
@@ -175,6 +182,10 @@ export function CheckoutClient() {
     AddressPickerErrors & { general?: string }
   >({});
 
+  const { storeMode, queueDelayMinutes } = useStoreStatus();
+  const isPickupOnly = storeMode === 'PICKUP_ONLY';
+  const isStoreClosed = storeMode === 'CLOSED' || !storeSettings.is_open;
+
   const [fulfillmentType, setFulfillmentType] = useState<'delivery' | 'pickup'>(
     'delivery'
   );
@@ -189,6 +200,15 @@ export function CheckoutClient() {
       return () => window.clearTimeout(timer);
     }
   }, []);
+
+  useEffect(() => {
+    if (isPickupOnly && fulfillmentType === 'delivery') {
+      const timer = window.setTimeout(() => {
+        setFulfillmentType('pickup');
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isPickupOnly, fulfillmentType]);
 
   useEffect(() => {
     saveFulfillmentPreference(fulfillmentType);
@@ -222,6 +242,15 @@ export function CheckoutClient() {
   );
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [isDownloadingQris, setIsDownloadingQris] = useState(false);
+  const [codCheckState, setCodCheckState] = useState<{
+    blocked: boolean;
+    maxAmount: number;
+    checking: boolean;
+  }>({
+    blocked: false,
+    maxAmount: COD_MAX_AMOUNT,
+    checking: false,
+  });
 
   const handleAddressChange = useCallback((next: AddressPickerState) => {
     setAddressState(next);
@@ -272,6 +301,7 @@ export function CheckoutClient() {
         ? addressState.route.durationMinutes * 60
         : null),
     distanceKm,
+    extraDelayMinutes: queueDelayMinutes,
   });
 
   const separateIce = deliveryEval.separateIceEligible
@@ -313,15 +343,15 @@ export function CheckoutClient() {
   const grandTotal = antiBoncosTotals.grandTotal;
   const potentialMemberSavings = Math.round(subtotal * 0.1);
 
-  const codEligibility = evaluateCodEligibility(
-    Boolean(user),
+  const codEligibility = evaluateCodEligibility({
     grandTotal,
-    isEmailVerified
-  );
+    isBlocked: codCheckState.blocked,
+    maxAmount: codCheckState.maxAmount,
+  });
   const isCodAllowedForFulfillment =
     fulfillmentType === 'delivery' && codEligibility.eligible;
 
-  // Pick-Up is QRIS-only; Delivery COD falls back to QRIS if ineligible
+  // Pick-Up is QRIS-only; Delivery COD falls back to QRIS if blocked or over maxAmount
   const effectivePaymentMethod: 'qris' | 'cod' =
     paymentMethod === 'cod' && isCodAllowedForFulfillment ? 'cod' : 'qris';
 
@@ -390,6 +420,8 @@ export function CheckoutClient() {
   }, [checkoutFingerprint]);
 
   const canPay =
+    !isStoreClosed &&
+    !(isPickupOnly && fulfillmentType === 'delivery') &&
     items.length > 0 &&
     !isSubmitting &&
     deliveryEval.canCheckout &&
@@ -499,6 +531,55 @@ export function CheckoutClient() {
       window.clearTimeout(timer);
     };
   }, [addressState.phone, getIdToken, isPhoneValidForCheck, subtotal, user]);
+
+  // Real-time COD anti-fiktif check (blacklist + configurable max COD amount)
+  useEffect(() => {
+    let cancelled = false;
+    const phoneQuery = isPhoneValidForCheck ? addressState.phone.trim() : '';
+    const timer = window.setTimeout(async () => {
+      try {
+        setCodCheckState((prev) => ({ ...prev, checking: true }));
+        const headers: Record<string, string> = {};
+        if (user) {
+          const token = await getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        }
+        const params = new URLSearchParams({
+          total: String(Math.max(0, Math.round(grandTotal))),
+        });
+        if (phoneQuery) params.set('phone', phoneQuery);
+
+        const res = await fetch(`/api/cod/check?${params.toString()}`, {
+          headers,
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          blocked?: boolean;
+          maxAmount?: number;
+        };
+        if (!cancelled) {
+          setCodCheckState({
+            blocked: Boolean(data.blocked),
+            maxAmount:
+              typeof data.maxAmount === 'number' && data.maxAmount > 0
+                ? Math.round(data.maxAmount)
+                : COD_MAX_AMOUNT,
+            checking: false,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setCodCheckState((prev) => ({ ...prev, checking: false }));
+        }
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addressState.phone, getIdToken, grandTotal, isPhoneValidForCheck, user]);
 
   const handleApplyVoucher = async () => {
     const cleaned = normalizeVoucherCode(voucherInput);
@@ -825,7 +906,37 @@ export function CheckoutClient() {
         totalAmount: parsedData.pricing?.grand_total ?? grandTotal,
         itemSummary: buildOrderItemSummaryText(orderedSnapshot),
         paymentMethod: parsedData.payment_method,
-        status: parsedData.status || 'MENUNGGU',
+        paymentStatus:
+          parsedData.payment_method === 'qris' ? 'UNPAID' : 'COD_PENDING',
+        status:
+          parsedData.status ||
+          (parsedData.payment_method === 'qris' ? 'BELUM_BAYAR' : 'PENDING_COD'),
+      });
+      saveLastReorderItems(items);
+      const existingProfile = loadGuestProfileFromStorage();
+      saveGuestProfileToStorage({
+        name: trimmedName,
+        phone: trimmedPhone,
+        address:
+          fulfillmentType === 'delivery'
+            ? trimmedAddress
+            : existingProfile?.address || '',
+        landmark:
+          fulfillmentType === 'delivery'
+            ? trimmedLandmark
+            : existingProfile?.landmark || '',
+        addressDetail:
+          fulfillmentType === 'delivery'
+            ? addressState.addressDetail
+            : existingProfile?.addressDetail,
+        lat:
+          fulfillmentType === 'delivery'
+            ? addressState.coords.lat
+            : (existingProfile?.lat ?? null),
+        lng:
+          fulfillmentType === 'delivery'
+            ? addressState.coords.lng
+            : (existingProfile?.lng ?? null),
       });
       window.dispatchEvent(new Event('chescoffe:order-history-updated'));
 
@@ -939,8 +1050,9 @@ export function CheckoutClient() {
                     className="w-60 h-60 object-contain bg-white p-3 rounded-xl border border-[#E5E7EB] shadow-xs"
                   />
                 ) : (
-                  <div className="w-60 h-60 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-center text-xs text-[#4B5563]">
-                    Gambar QRIS sedang dimuat...
+                  <div className="w-60 h-60 rounded-xl bg-white border border-[#E5E7EB] p-4 flex flex-col items-center justify-center gap-3">
+                    <SkeletonBlock className="w-40 h-40 rounded-lg" />
+                    <Loader2 className="w-4 h-4 text-[#003D29] animate-spin" strokeWidth={1.75} />
                   </div>
                 )}
 
@@ -1288,6 +1400,7 @@ export function CheckoutClient() {
                     ] as const
                   ).map((tab) => {
                     const isActive = fulfillmentType === tab.id;
+                    const isTabDisabled = isPickupOnly && tab.id === 'delivery';
                     const Icon = tab.icon;
                     return (
                       <button
@@ -1295,18 +1408,22 @@ export function CheckoutClient() {
                         type="button"
                         role="tab"
                         aria-selected={isActive}
+                        disabled={isTabDisabled}
                         data-testid={`fulfillment-tab-${tab.id}`}
                         onClick={() => {
+                          if (isTabDisabled) return;
                           setFulfillmentType(tab.id);
                           setFormErrors((prev) => ({
                             ...prev,
                             general: undefined,
                           }));
                         }}
-                        className={`relative px-3.5 py-2.5 rounded-xl text-left transition-colors flex items-center gap-2.5 cursor-pointer ${
-                          isActive
-                            ? 'text-white'
-                            : 'text-[#4B5563] hover:text-[#0A1410]'
+                        className={`relative px-3.5 py-2.5 rounded-xl text-left transition-colors flex items-center gap-2.5 ${
+                          isTabDisabled
+                            ? 'opacity-45 cursor-not-allowed text-[#9CA3AF]'
+                            : isActive
+                              ? 'text-white cursor-pointer'
+                              : 'text-[#4B5563] hover:text-[#0A1410] cursor-pointer'
                         }`}
                       >
                         {isActive && (
@@ -1334,13 +1451,26 @@ export function CheckoutClient() {
                               isActive ? 'text-[#E6F2EE]' : 'text-[#4B5563]'
                             }`}
                           >
-                            {tab.sub}
+                            {isTabDisabled ? 'Nonaktif' : tab.sub}
                           </span>
                         </span>
                       </button>
                     );
                   })}
                 </div>
+
+                {isPickupOnly && (
+                  <div
+                    role="status"
+                    data-testid="checkout-pickup-only-notice"
+                    className="rounded-2xl bg-amber-50/90 border border-amber-500/30 px-4 py-2.5 flex items-center gap-2.5 text-xs font-medium text-amber-950"
+                  >
+                    <CloudRain className="w-4 h-4 text-amber-700 shrink-0" strokeWidth={1.85} />
+                    <span>
+                      Hujan deras / kurir penuh — khusus Ambil Sendiri dulu ya
+                    </span>
+                  </div>
+                )}
 
                 <AddressPicker
                   fulfillmentType={fulfillmentType}
@@ -1377,10 +1507,15 @@ export function CheckoutClient() {
                           </p>
                           <div
                             data-testid="checkout-eta-badge"
-                            className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] text-xs font-semibold font-mono tabular-nums"
+                            className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#E6F2EE] text-[#003D29] text-xs font-semibold font-mono tabular-nums"
                           >
                             <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
                             <span>{safeCheckoutEta.label}</span>
+                            {queueDelayMinutes > 0 && (
+                              <span className="text-[10px] font-sans font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                                Antrean ramai (+{queueDelayMinutes} mnt)
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1443,7 +1578,7 @@ export function CheckoutClient() {
                     {!addressState.isCalculating && deliveryEval.inRange && (
                       <div
                         data-testid="checkout-eta-badge"
-                        className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                        className="rounded-xl bg-[#F5F7F6] border border-[#E5E7EB] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
                         <span className="inline-flex items-center gap-1.5 font-semibold text-[#003D29]">
                           <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1452,7 +1587,9 @@ export function CheckoutClient() {
                           </span>
                         </span>
                         <span className="text-[11px] text-[#4B5563]">
-                          Termasuk waktu racik barista
+                          {queueDelayMinutes > 0
+                            ? `Antrean ramai (+${queueDelayMinutes} mnt waktu racik)`
+                            : 'Termasuk waktu racik barista'}
                         </span>
                       </div>
                     )}
@@ -1552,7 +1689,7 @@ export function CheckoutClient() {
                     <p className="mt-0.5 text-xs text-[#4B5563]">
                       {fulfillmentType === 'pickup'
                         ? 'Pesanan Pick-Up Gerbang Cluster diproses otomatis setelah pembayaran QRIS terkonfirmasi.'
-                        : 'Pilih pembayaran QRIS instan atau bayar tunai di tempat (khusus member login).'}
+                        : 'Pilih pembayaran QRIS instan atau COD dengan konfirmasi WhatsApp.'}
                     </p>
                   </div>
 
@@ -1585,7 +1722,7 @@ export function CheckoutClient() {
                       </p>
                     </button>
 
-                    {/* Option 2: COD (Bayar di Tempat — Anti-Fiktif & Disabled on Pick-Up) */}
+                    {/* Option 2: COD (Bayar di Tempat — Anti-Fiktif Bot WA & Max Cap) */}
                     <div
                       className={`p-4 rounded-2xl border transition-all ${
                         !isCodAllowedForFulfillment
@@ -1607,27 +1744,34 @@ export function CheckoutClient() {
                             className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                               isCodAllowedForFulfillment
                                 ? 'bg-[#003D29] text-white'
-                                : 'bg-[#E5E7EB] text-[#4B5563]'
+                                : codEligibility.reason === 'blocked'
+                                  ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                                  : 'bg-[#E5E7EB] text-[#4B5563]'
                             }`}
                           >
                             {isCodAllowedForFulfillment ? (
                               <Banknote className="w-4 h-4" strokeWidth={1.5} />
+                            ) : codEligibility.reason === 'blocked' ? (
+                              <ShieldAlert className="w-4 h-4" strokeWidth={1.75} />
                             ) : (
                               <Lock className="w-4 h-4" strokeWidth={1.5} />
                             )}
                           </div>
-                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-lg bg-white border border-[#E5E7EB] text-[#4B5563]">
-                            Maks. Rp 100.000
+                          <span className="font-mono tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-lg bg-white border border-[#E5E7EB] text-[#4B5563]">
+                            Maks. {formatRupiah(codEligibility.maxAmount)}
                           </span>
                         </div>
                         <p className="mt-3 text-sm font-semibold text-[#0A1410]">
                           COD (Bayar di Tempat)
                         </p>
                         <p
+                          data-testid="cod-eligibility-message"
                           className={`mt-1 text-xs leading-relaxed ${
                             isCodAllowedForFulfillment
                               ? 'text-[#4B5563]'
-                              : 'text-[#B45309] font-medium'
+                              : codEligibility.reason === 'blocked'
+                                ? 'text-[#B91C1C] font-semibold'
+                                : 'text-[#B45309] font-medium'
                           }`}
                         >
                           {fulfillmentType === 'pickup'
@@ -1635,27 +1779,6 @@ export function CheckoutClient() {
                             : codEligibility.message}
                         </p>
                       </button>
-
-                      {fulfillmentType === 'delivery' &&
-                        codEligibility.reason === 'login_required' && (
-                          <Link
-                            href="/login?next=/checkout"
-                            className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] underline underline-offset-4"
-                          >
-                            <LogIn className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            <span>Masuk / Daftar Sekarang</span>
-                          </Link>
-                        )}
-                      {fulfillmentType === 'delivery' &&
-                        codEligibility.reason === 'verification_required' && (
-                          <Link
-                            href="/login?next=/checkout"
-                            className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29] hover:text-[#002B1D] underline underline-offset-4"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            <span>Verifikasi Email Sekarang</span>
-                          </Link>
-                        )}
                     </div>
                   </div>
                 </section>
@@ -1826,7 +1949,7 @@ export function CheckoutClient() {
                           <span className="font-mono tabular-nums font-semibold text-[#003D29] whitespace-nowrap">
                             {formatRupiah(potentialMemberSavings)}
                           </span>{' '}
-                          (10%) + aktifkan COD &amp; stempel.
+                          (10%) + kumpulkan stempel kopi gratis.
                         </p>
                       </div>
                       <Link
@@ -2058,9 +2181,14 @@ export function CheckoutClient() {
                       <MotionButton
                         type="submit"
                         disabled={!canPay}
-                        className="w-full h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                        className="w-full h-12 rounded-xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        {isSubmitting ? (
+                        {isStoreClosed ? (
+                          <>
+                            <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                            <span>Kedai Sedang Tutup · Keranjangmu Tersimpan</span>
+                          </>
+                        ) : isSubmitting ? (
                           <>
                             <Loader2
                               className="w-4 h-4 animate-spin"
@@ -2089,9 +2217,11 @@ export function CheckoutClient() {
                         )}
                       </MotionButton>
                       <p className="mt-2.5 text-[11px] text-center text-[#4B5563]">
-                        {effectivePaymentMethod === 'cod'
-                          ? 'Siapkan uang tunai pas saat kurir Chescoffe tiba'
-                          : 'Pembayaran QRIS otomatis diverifikasi oleh gateway RBPay'}
+                        {isStoreClosed
+                          ? 'Checkout otomatis terbuka kembali saat kedai buka.'
+                          : effectivePaymentMethod === 'cod'
+                            ? 'Siapkan uang tunai pas saat kurir Chescoffe tiba'
+                            : 'Pembayaran QRIS otomatis diverifikasi oleh gateway RBPay'}
                       </p>
                     </div>
                   </div>
@@ -2107,9 +2237,14 @@ export function CheckoutClient() {
                 type="submit"
                 disableHoverScale
                 disabled={!canPay}
-                className="w-full h-12 rounded-full bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shadow-[0_10px_24px_rgba(0,61,41,0.28)]"
+                className="w-full h-12 rounded-full bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer shadow-[0_10px_24px_rgba(0,61,41,0.28)]"
               >
-                {isSubmitting ? (
+                {isStoreClosed ? (
+                  <>
+                    <Clock className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span className="text-xs">Kedai Sedang Tutup · Keranjangmu Tersimpan</span>
+                  </>
+                ) : isSubmitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
                     <span>

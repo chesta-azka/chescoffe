@@ -127,11 +127,13 @@ test('buildWhatsAppOrderLink, buildGoogleMapsLink, isSafeImageUrl, and slugifyPr
   assert.equal(slugifyProductName('Es Kopi Susu Aren 1L!'), 'es-kopi-susu-aren-1l');
 });
 
-test('getNextOrderStatusAction advances orders sequentially through all 6 standardized statuses', () => {
-  assert.equal(getNextOrderStatusAction('MENUNGGU')?.nextStatus, 'DITERIMA');
+test('getNextOrderStatusAction advances orders sequentially through standardized delivery & pickup statuses', () => {
+  assert.equal(getNextOrderStatusAction('MENUNGGU')?.nextStatus, 'DIBUAT');
   assert.equal(getNextOrderStatusAction('DITERIMA')?.nextStatus, 'DIBUAT');
-  assert.equal(getNextOrderStatusAction('DIBUAT')?.nextStatus, 'DITERIMA_KURIR');
-  assert.equal(getNextOrderStatusAction('DITERIMA_KURIR')?.nextStatus, 'KURIR_JALAN');
+  assert.equal(getNextOrderStatusAction('DIBUAT', 'delivery')?.nextStatus, 'SIAP_ANTAR');
+  assert.equal(getNextOrderStatusAction('DIBUAT', 'pickup')?.nextStatus, 'SIAP_DIAMBIL');
+  assert.equal(getNextOrderStatusAction('SIAP_ANTAR')?.nextStatus, 'KURIR_JALAN');
+  assert.equal(getNextOrderStatusAction('SIAP_DIAMBIL')?.nextStatus, 'SELESAI');
   assert.equal(getNextOrderStatusAction('KURIR_JALAN')?.nextStatus, 'SELESAI');
   assert.equal(getNextOrderStatusAction('SELESAI'), null);
 });

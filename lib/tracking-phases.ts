@@ -184,25 +184,48 @@ export function resolveLiveActivityPhase(input: {
     };
   }
 
-  // Default Phase 0: Waiting confirmation / Brewing & preparing nearest courier
+  // Default Phase 0: Waiting payment / Waiting COD WA confirmation / Brewing
+  const isUnpaidQris = upper === 'BELUM_BAYAR';
+  const isPendingCod = upper === 'PENDING_COD';
+  const isConfirmedCod = upper === 'CONFIRMED_COD';
   const isWaiting =
+    isUnpaidQris ||
+    isPendingCod ||
     upper === 'MENUNGGU' ||
     upper === 'MENUNGGU_PEMBAYARAN' ||
     upper === 'PENDING_PAYMENT';
 
   return {
     phase: 0,
-    badgeLabel: isWaiting ? 'Menunggu Konfirmasi' : 'Sedang Diracik',
-    headline: isWaiting
-      ? 'Menunggu Konfirmasi Kedai'
-      : isPickup
-        ? 'Barista Sedang Meracik Pesananmu'
-        : 'Sedang Diracik & Siapkan Kurir',
-    description: isWaiting
-      ? 'Pesananmu sudah tercatat. Barista akan segera meracik begitu pembayaran terkonfirmasi.'
-      : isPickup
-        ? 'Barista sedang meracik minumanmu segar sesuai level gula & es pilihanmu...'
-        : 'Barista sedang meracik minumanmu & menyiapkan kurir terdekat...',
+    badgeLabel: isUnpaidQris
+      ? 'Menunggu Pembayaran QRIS'
+      : isPendingCod
+        ? 'Konfirmasi COD via WA'
+        : isConfirmedCod
+          ? 'COD Terkonfirmasi'
+          : isWaiting
+            ? 'Menunggu Konfirmasi'
+            : 'Sedang Diracik',
+    headline: isUnpaidQris
+      ? 'Selesaikan Pembayaran QRIS'
+      : isPendingCod
+        ? 'Balas YA di WhatsApp'
+        : isConfirmedCod
+          ? 'Pesanan COD Dikonfirmasi'
+          : isWaiting
+            ? 'Menunggu Konfirmasi Kedai'
+            : isPickup
+              ? 'Barista Sedang Meracik Pesananmu'
+              : 'Sedang Diracik & Siapkan Kurir',
+    description: isPendingCod
+      ? 'Cek WhatsApp kamu dan balas YA dalam 15 menit agar pesanan segera diracik.'
+      : isConfirmedCod
+        ? 'Konfirmasi WhatsApp diterima. Barista akan segera meracik pesananmu.'
+        : isWaiting
+          ? 'Pesananmu sudah tercatat. Barista akan segera meracik begitu pembayaran terkonfirmasi.'
+          : isPickup
+            ? 'Barista sedang meracik minumanmu segar sesuai level gula & es pilihanmu...'
+            : 'Barista sedang meracik minumanmu & menyiapkan kurir terdekat...',
     pickedUpBanner: null,
     progressPercent: isWaiting ? 16 : 28,
     showOutletRadar: !isPickup,

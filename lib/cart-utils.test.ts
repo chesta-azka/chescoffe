@@ -36,9 +36,9 @@ test('formatRupiah and formatPriceDelta format IDR amounts accurately', () => {
   assert.equal(formatPriceDelta(8000), '+8.000');
 });
 
-test('calculateUnitPrice adds Extra Espresso (+5.000) and Oat Milk (+8.000)', () => {
+test('calculateUnitPrice adds Extra Espresso (+4.000), Oat Milk (+5.000), and Cheese Foam (+4.000)', () => {
   assert.equal(calculateUnitPrice(28000, []), 28000);
-  assert.equal(calculateUnitPrice(28000, [DEFAULT_ADDONS[0]]), 33000);
+  assert.equal(calculateUnitPrice(28000, [DEFAULT_ADDONS[0]]), 32000);
   assert.equal(calculateUnitPrice(28000, DEFAULT_ADDONS), 41000);
 });
 
@@ -72,8 +72,8 @@ test('mergeCartItem merges identical customizations and separates different note
   cart = mergeCartItem(cart, itemASame);
   assert.equal(cart.length, 1);
   assert.equal(cart[0].quantity, 3);
-  assert.equal(cart[0].unit_price, 36000);
-  assert.equal(cart[0].line_total, 108000);
+  assert.equal(cart[0].unit_price, 33000);
+  assert.equal(cart[0].line_total, 99000);
 
   cart = mergeCartItem(cart, itemB);
   assert.equal(cart.length, 2);
@@ -88,21 +88,21 @@ test('calculateCartPricing applies automatic 10% member discount only when logge
     note: '',
     quantity: 2,
   });
-  // unit_price = 28000 + 5000 = 33000, subtotal = 66000
+  // unit_price = 28000 + 4000 = 32000, subtotal = 64000
 
   const guestSummary = calculateCartPricing([item], false);
   assert.equal(guestSummary.itemCount, 2);
-  assert.equal(guestSummary.subtotal, 66000);
+  assert.equal(guestSummary.subtotal, 64000);
   assert.equal(guestSummary.discountRate, 0);
   assert.equal(guestSummary.discountAmount, 0);
-  assert.equal(guestSummary.finalTotal, 66000);
+  assert.equal(guestSummary.finalTotal, 64000);
 
   const memberSummary = calculateCartPricing([item], true);
   assert.equal(memberSummary.itemCount, 2);
-  assert.equal(memberSummary.subtotal, 66000);
+  assert.equal(memberSummary.subtotal, 64000);
   assert.equal(memberSummary.discountRate, 0.1);
-  assert.equal(memberSummary.discountAmount, 6600);
-  assert.equal(memberSummary.finalTotal, 59400);
+  assert.equal(memberSummary.discountAmount, 6400);
+  assert.equal(memberSummary.finalTotal, 57600);
 });
 
 test('updateCartItemQuantity updates line total and removes item at 0', () => {

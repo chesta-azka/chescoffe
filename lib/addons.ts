@@ -24,7 +24,7 @@ export const SUGAR_LEVEL_OPTIONS: readonly SugarLevelOption[] = [
 export const ICE_LEVEL_OPTIONS: readonly IceLevelOption[] = [
   'Normal Ice',
   'Less Ice',
-  'Pisah Es',
+  'No Ice',
 ];
 
 export const PAID_ADDONS: readonly ProductOption[] = [
@@ -82,7 +82,9 @@ export function normalizeIceLevel(
   if (typeof raw !== 'string') return 'Normal Ice';
   const trimmed = raw.trim();
   if (trimmed === 'Less Ice') return 'Less Ice';
+  if (trimmed === 'No Ice') return 'No Ice';
   if (trimmed === 'Pisah Es') return 'Pisah Es';
+  if (trimmed === 'Normal' || trimmed === 'Normal Ice') return 'Normal Ice';
   return 'Normal Ice';
 }
 

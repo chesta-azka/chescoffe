@@ -145,9 +145,16 @@ export function AdminLogsTab({ onNotify }: AdminLogsTabProps) {
         </div>
 
         {loading ? (
-          <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin text-[#003D29]" />
-            Memuat log sistem...
+          <div aria-busy="true" aria-label="Menyiapkan audit logs" className="divide-y divide-black/5">
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <div key={idx} className="px-5 py-3.5 flex items-start gap-3">
+                <div className="w-7 h-7 rounded-lg chescoffe-shimmer shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3.5 w-48 rounded-md chescoffe-shimmer" />
+                  <div className="h-3 w-72 rounded-md chescoffe-shimmer" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : logs.length === 0 ? (
           <div className="py-12 text-center space-y-2">

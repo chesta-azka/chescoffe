@@ -1,8 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import Image from 'next/image';
-import { AnimatePresence, motion, useDragControls } from 'framer-motion';
+import {
+  AnimatePresence,
+  motion,
+  useDragControls,
+  useReducedMotion,
+} from 'framer-motion';
 import {
   Check,
   ChevronLeft,
@@ -11,7 +17,6 @@ import {
   Minus,
   Plus,
   Star,
-  X,
 } from 'lucide-react';
 import type {
   IceLevelOption,
@@ -41,8 +46,13 @@ import {
   normalizePublicVariants,
   VARIANT_META,
 } from '@/lib/product-variants';
-import { BACKDROP_TRANSITION, MOBILE_SHEET_VARIANTS } from '@/lib/motion';
+import {
+  BACKDROP_TRANSITION,
+  MOBILE_SHEET_VARIANTS,
+  REDUCED_SHEET_VARIANTS,
+} from '@/lib/motion';
 import { MotionButton } from '@/components/ui/MotionButton';
+import { RollingNumber } from '@/components/ui/RollingNumber';
 
 interface ProductCustomizeSheetProps {
   product: Product | null;
@@ -68,6 +78,11 @@ export function ProductCustomizeSheet({
 }: ProductCustomizeSheetProps) {
   const productId = product?.id ?? null;
   const { setCustomizeSheetOpen } = useUI();
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   useEffect(() => {
     if (!productId) return;
@@ -88,7 +103,9 @@ export function ProductCustomizeSheet({
     };
   }, [productId, onClose, setCustomizeSheetOpen]);
 
-  return (
+  if (!isClient) return null;
+
+  return createPortal(
     <AnimatePresence>
       {product && (
         <ProductCustomizeForm
@@ -98,7 +115,8 @@ export function ProductCustomizeSheet({
           onAddToCart={onAddToCart}
         />
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 
@@ -241,13 +259,14 @@ function ProductCustomizeForm({
   };
 
   const dragControls = useDragControls();
+  const prefersReducedMotion = useReducedMotion();
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="customize-sheet-title"
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-6"
+      className="fixed inset-0 z-[60] flex items-end md:items-center justify-center md:p-6"
     >
       <motion.div
         initial={{ opacity: 0 }}
@@ -255,15 +274,17 @@ function ProductCustomizeForm({
         exit={{ opacity: 0 }}
         transition={BACKDROP_TRANSITION}
         onClick={onClose}
-        className="fixed inset-0 bg-[#0A1410]/50 backdrop-blur-md"
+        className="fixed inset-0 z-[55] bg-[#0A1410]/50 backdrop-blur-md"
       />
 
       <motion.div
-        variants={MOBILE_SHEET_VARIANTS}
+        variants={
+          prefersReducedMotion ? REDUCED_SHEET_VARIANTS : MOBILE_SHEET_VARIANTS
+        }
         initial="hidden"
         animate="visible"
         exit="exit"
-        drag="y"
+        drag={prefersReducedMotion ? false : 'y'}
         dragControls={dragControls}
         dragListener={false}
         dragConstraints={{ top: 0, bottom: 0 }}
@@ -273,7 +294,7 @@ function ProductCustomizeForm({
             onClose();
           }
         }}
-        className="relative z-10 w-full max-w-[520px] max-h-[92vh] md:max-h-[88vh] origin-bottom md:origin-center bg-white rounded-t-[32px] md:rounded-[32px] flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,43,29,0.35)]"
+        className="relative z-[60] w-full max-w-[520px] max-h-[92vh] md:max-h-[88vh] origin-bottom md:origin-center bg-white rounded-t-[32px] md:rounded-[32px] flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,43,29,0.35)]"
       >
         {/* Sheet Pull-Down Grabber Handle (Drag Initiator with iOS resistance feel) */}
         <div
@@ -561,7 +582,7 @@ function ProductCustomizeForm({
                           : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
                       }`}
                     >
-                      {level}
+                      {level === 'Normal Sugar' ? 'Normal' : level}
                     </button>
                   );
                 })}
@@ -595,7 +616,7 @@ function ProductCustomizeForm({
                             : 'bg-[#F5F7F6] text-[#0A1410] border-black/5 hover:border-[#003D29]/40'
                         }`}
                       >
-                        {level}
+                        {level === 'Normal Ice' ? 'Normal' : level}
                       </button>
                     );
                   })}
@@ -720,7 +741,7 @@ function ProductCustomizeForm({
               ·
             </span>
             <span className="font-mono tabular-nums font-bold">
-              {formatRupiah(totalPrice)}
+              <RollingNumber value={totalPrice} prefix="Rp " />
             </span>
           </MotionButton>
         </div>

@@ -5,7 +5,7 @@ import {
 } from '@/lib/address';
 
 export const GUEST_PROFILE_STORAGE_KEY = 'chescoffe_guest_profile';
-export const COD_MAX_AMOUNT = 100000;
+export const COD_MAX_AMOUNT = 75000;
 
 export interface GuestProfile {
   name: string;
@@ -19,7 +19,8 @@ export interface GuestProfile {
 
 export interface CodEligibilityResult {
   eligible: boolean;
-  reason: 'ok' | 'login_required' | 'verification_required' | 'over_limit';
+  reason: 'ok' | 'blocked' | 'over_limit';
+  maxAmount: number;
   message: string;
 }
 
@@ -97,39 +98,42 @@ export function saveGuestProfileToStorage(
 
 /**
  * Evaluates whether COD (Bayar di Tempat) is permitted under Chescoffe's Anti-Fiktif policy:
- * 1. User must be logged in with a verified email.
- * 2. Grand total must be <= Rp 100.000.
+ * 1. Phone / user must NOT be in cod_blacklist (isBlocked === false).
+ * 2. Grand total must be <= configurable COD max limit (default Rp 75.000).
  */
-export function evaluateCodEligibility(
-  isLoggedIn: boolean,
-  grandTotal: number,
-  isEmailVerified = true
-): CodEligibilityResult {
-  if (!isLoggedIn) {
+export function evaluateCodEligibility(params: {
+  grandTotal: number;
+  isBlocked?: boolean;
+  maxAmount?: number;
+}): CodEligibilityResult {
+  const maxAmount =
+    typeof params.maxAmount === 'number' &&
+    Number.isFinite(params.maxAmount) &&
+    params.maxAmount > 0
+      ? Math.round(params.maxAmount)
+      : COD_MAX_AMOUNT;
+
+  if (params.isBlocked) {
     return {
       eligible: false,
-      reason: 'login_required',
-      message: 'Login untuk mengaktifkan COD',
+      reason: 'blocked',
+      maxAmount,
+      message: 'Nomor ini wajib pembayaran di awal (QRIS).',
     };
   }
-  if (!isEmailVerified) {
-    return {
-      eligible: false,
-      reason: 'verification_required',
-      message: 'Verifikasi email Anda untuk mengaktifkan COD & stempel gratis',
-    };
-  }
-  if (!Number.isFinite(grandTotal) || grandTotal > COD_MAX_AMOUNT) {
+  if (!Number.isFinite(params.grandTotal) || params.grandTotal > maxAmount) {
     return {
       eligible: false,
       reason: 'over_limit',
-      message: 'Pesanan di atas Rp 100.000 wajib menggunakan QRIS',
+      maxAmount,
+      message: `Maksimal COD Rp ${maxAmount.toLocaleString('id-ID')}. Pesanan di atas batas wajib menggunakan QRIS.`,
     };
   }
   return {
     eligible: true,
     reason: 'ok',
-    message: 'Bayar tunai langsung ke kurir saat kopi tiba (maks. Rp 100.000)',
+    maxAmount,
+    message: `Konfirmasi otomatis via WhatsApp dalam 15 menit (maks. Rp ${maxAmount.toLocaleString('id-ID')}).`,
   };
 }
 

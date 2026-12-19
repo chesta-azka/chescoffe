@@ -2,19 +2,20 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import {
-  AlertCircle,
   Bike,
+  Clock,
+  CloudRain,
   Coffee,
   Search,
   ShoppingBag,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
 import { useStoreCatalog } from '@/hooks/useStoreCatalog';
+import { useStoreStatus } from '@/hooks/useStoreStatus';
 import {
   CATALOG_CATEGORIES,
   filterCatalogProducts,
@@ -30,7 +31,9 @@ import {
   VARIANT_META,
 } from '@/lib/product-variants';
 import {
-  POPOVER_TRANSITION,
+  REDUCED_STAGGER_CONTAINER_VARIANTS,
+  REDUCED_STAGGER_ITEM_VARIANTS,
+  RESPONSIVE_SPRING,
   STAGGER_CONTAINER_VARIANTS,
   STAGGER_ITEM_VARIANTS,
 } from '@/lib/motion';
@@ -77,12 +80,15 @@ const SIZE_FILTER_OPTIONS: Array<{ id: SizeFilterParam; label: string }> = [
 export function MenuCatalogClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const prefersReducedMotion = useReducedMotion();
   const sizeParam = normalizeSizeParam(searchParams.get('size'));
   const queryParam = (searchParams.get('q') || '').trim();
 
   const { products, storeSettings, isLoading } = useStoreCatalog();
+  const { storeMode } = useStoreStatus();
   const { addItem } = useCart();
   const { showToast } = useUI();
+  const isPickupOnly = storeMode === 'PICKUP_ONLY';
 
   const [selectedCategory, setSelectedCategory] =
     useState<CatalogCategoryFilter>('Semua');
@@ -107,6 +113,13 @@ export function MenuCatalogClient() {
   }, []);
 
   const handleToggleFulfillmentMode = (nextMode: FulfillmentMode) => {
+    if (isPickupOnly && nextMode === 'delivery') {
+      showToast(
+        'Hujan deras / kurir penuh — khusus Ambil Sendiri dulu ya',
+        'info'
+      );
+      return;
+    }
     saveFulfillmentPreference(nextMode);
     setPreferredMode(nextMode);
     showToast(
@@ -127,10 +140,6 @@ export function MenuCatalogClient() {
 
   const handleInstantAddProduct = useCallback(
     (product: Product) => {
-      if (!storeSettings.is_open) {
-        showToast('Kedai sedang tutup sementara', 'info');
-        return;
-      }
       if (!product.is_available) {
         showToast('Stok menu ini sedang habis', 'info');
         return;
@@ -160,7 +169,9 @@ export function MenuCatalogClient() {
         ? VARIANT_META[preferredVariant.id]?.shortLabel
         : '';
       showToast(
-        `${product.name}${variantLabel ? ` (${variantLabel})` : ''} masuk keranjang`,
+        storeSettings.is_open
+          ? `${product.name}${variantLabel ? ` (${variantLabel})` : ''} masuk keranjang`
+          : `${product.name}${variantLabel ? ` (${variantLabel})` : ''} disimpan ke keranjang (kedai sedang tutup)`,
         'success'
       );
     },
@@ -221,11 +232,14 @@ export function MenuCatalogClient() {
         <div className="glass-card-list rounded-full p-1 inline-flex items-center">
           <button
             type="button"
+            disabled={isPickupOnly}
             onClick={() => handleToggleFulfillmentMode('delivery')}
-            className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              preferredMode === 'delivery'
-                ? 'bg-[#003D29] text-white'
-                : 'text-[#4B5563] hover:text-[#003D29]'
+            className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+              isPickupOnly
+                ? 'text-[#9CA3AF] cursor-not-allowed opacity-60'
+                : preferredMode === 'delivery'
+                  ? 'bg-[#003D29] text-white cursor-pointer'
+                  : 'text-[#4B5563] hover:text-[#003D29] cursor-pointer'
             }`}
           >
             <Bike className="w-3.5 h-3.5" strokeWidth={1.85} />
@@ -235,7 +249,7 @@ export function MenuCatalogClient() {
             type="button"
             onClick={() => handleToggleFulfillmentMode('pickup')}
             className={`h-8 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              preferredMode === 'pickup'
+              isPickupOnly || preferredMode === 'pickup'
                 ? 'bg-[#003D29] text-white'
                 : 'text-[#4B5563] hover:text-[#003D29]'
             }`}
@@ -246,56 +260,71 @@ export function MenuCatalogClient() {
         </div>
       )}
 
-      {!storeSettings.is_open && (
-        <div className="p-4 rounded-[22px] bg-white border border-[#B91C1C]/30 flex items-start gap-3">
-          <AlertCircle
-            className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5"
-            strokeWidth={1.75}
-          />
-          <p className="text-xs text-[#0A1410] leading-relaxed">
-            Outlet sedang tutup sementara. Jam operasional{' '}
-            <span className="font-mono tabular-nums font-semibold">
-              {storeSettings.open_hour}–{storeSettings.close_hour} WIB
-            </span>
-            . Kamu tetap dapat melihat katalog menu kami.
+      {storeMode === 'CLOSED' && (
+        <div
+          role="status"
+          data-testid="menu-closed-banner"
+          className="glass-light rounded-2xl px-4 py-2.5 border border-[#B91C1C]/20 flex items-center gap-2.5"
+        >
+          <Clock className="w-4 h-4 text-[#B91C1C] shrink-0" strokeWidth={1.85} />
+          <p className="text-xs font-medium text-[#0A1410] leading-snug">
+            Kedai sedang tutup sementara — kamu tetap bisa pilih menu &amp; simpan ke keranjang.
+          </p>
+        </div>
+      )}
+      {isPickupOnly && (
+        <div
+          role="status"
+          data-testid="menu-pickup-only-banner"
+          className="glass-light rounded-2xl px-4 py-2.5 border border-amber-500/30 bg-amber-50/70 flex items-center gap-2.5"
+        >
+          <CloudRain className="w-4 h-4 text-amber-700 shrink-0" strokeWidth={1.85} />
+          <p className="text-xs font-medium text-amber-950 leading-snug">
+            Hujan deras / kurir penuh — khusus Ambil Sendiri dulu ya
           </p>
         </div>
       )}
 
       {/* 3. Category Pills + Size Filter Pills */}
       <div className="space-y-3">
-        <div
-          role="tablist"
-          aria-label="Filter kategori menu"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5"
-        >
-          {CATALOG_CATEGORIES.map((category) => {
-            const isActive = selectedCategory === category;
-            return (
-              <button
-                key={category}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setSelectedCategory(category)}
-                className={`relative h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-white border-[#003D29]'
-                    : 'bg-white text-[#4B5563] border-black/8 hover:text-[#003D29] hover:border-[#003D29]/40'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="activeCategoryPill"
-                    transition={POPOVER_TRANSITION}
-                    className="absolute inset-0 rounded-full bg-[#003D29]"
-                  />
-                )}
-                <span className="relative z-10">{category}</span>
-              </button>
-            );
-          })}
-        </div>
+        <LayoutGroup id="menu-catalog-categories">
+          <div
+            role="tablist"
+            aria-label="Filter kategori menu"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5"
+          >
+            {CATALOG_CATEGORIES.map((category) => {
+              const isActive = selectedCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setSelectedCategory(category)}
+                  className={`relative h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-white border-[#003D29]'
+                      : 'bg-white text-[#4B5563] border-black/8 hover:text-[#003D29] hover:border-[#003D29]/40'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="activePill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0.12 }
+                          : RESPONSIVE_SPRING
+                      }
+                      className="absolute inset-0 rounded-full bg-[#003D29]"
+                    />
+                  )}
+                  <span className="relative z-10">{category}</span>
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
 
         {/* Variant Size Filter Chips */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5">
@@ -380,13 +409,25 @@ export function MenuCatalogClient() {
       ) : (
         <motion.div
           key={`${selectedCategory}:${sizeParam}:${searchQuery.trim()}`}
-          variants={STAGGER_CONTAINER_VARIANTS}
+          variants={
+            prefersReducedMotion
+              ? REDUCED_STAGGER_CONTAINER_VARIANTS
+              : STAGGER_CONTAINER_VARIANTS
+          }
           initial="hidden"
           animate="visible"
           className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-4"
         >
           {filteredProducts.map((product) => (
-            <motion.div key={product.id} variants={STAGGER_ITEM_VARIANTS}>
+            <motion.div
+              key={product.id}
+              layout
+              variants={
+                prefersReducedMotion
+                  ? REDUCED_STAGGER_ITEM_VARIANTS
+                  : STAGGER_ITEM_VARIANTS
+              }
+            >
               <ProductCard
                 product={product}
                 onSelect={setSelectedProduct}

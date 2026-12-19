@@ -131,6 +131,9 @@ service cloud.firestore {
           'max_delivery_km',
           'store_lat',
           'store_lng',
+          'store_mode',
+          'cod_max_amount',
+          'codMaxAmount',
           'pickup_gate_name',
           'pickup_gate_lat',
           'pickup_gate_lng',
@@ -227,14 +230,28 @@ service cloud.firestore {
           'estimatedProfit',
           'status',
           'payment_method',
+          'payment_status',
+          'paymentStatus',
           'payment_provider',
           'payment_mode',
           'payment_reference',
           'payment_url',
           'qris_string',
+          'qris_image_url',
+          'payment_expires_at',
+          'paymentExpiresAt',
+          'codExpiresAt',
           'stockLockedUntil',
           'idempotencyKey',
           'deliveryProofPhoto',
+          'courierNote',
+          'courierDelayMinutes',
+          'courierNoteUpdatedAt',
+          'arrivedAtGate',
+          'courierArrivedAtGate',
+          'courierArrivedAtGateAt',
+          'isManualOrder',
+          'fiktifMarkedAt',
           'completedAt',
           'loyalty_stamp_awarded',
           'items_summary',
@@ -259,6 +276,9 @@ service cloud.firestore {
         data.delivery_fee is number && data.delivery_fee >= 0 && data.delivery_fee <= 1000000 &&
         data.grand_total is number && data.grand_total >= 0 && data.grand_total <= 50000000 &&
         data.status in [
+          'BELUM_BAYAR',
+          'PENDING_COD',
+          'CONFIRMED_COD',
           'PAID',
           'MENUNGGU',
           'DITERIMA',
@@ -268,6 +288,7 @@ service cloud.firestore {
           'KURIR_JALAN',
           'SELESAI',
           'DIBATALKAN',
+          'CANCELLED',
           'EXPIRED',
           'PERLU_CEK_ADMIN',
           'STOK_HABIS_REFUND',
@@ -309,6 +330,13 @@ service cloud.firestore {
           'fulfillment_type',
           'separate_ice',
           'payment_method',
+          'payment_status',
+          'payment_reference',
+          'payment_url',
+          'qris_string',
+          'qris_image_url',
+          'payment_expires_at',
+          'codExpiresAt',
           'delivery_lat',
           'delivery_lng',
           'distance_km',
@@ -325,6 +353,12 @@ service cloud.firestore {
           'delivery_fee',
           'grand_total',
           'deliveryProofPhoto',
+          'courierNote',
+          'courierDelayMinutes',
+          'courierNoteUpdatedAt',
+          'arrivedAtGate',
+          'courierArrivedAtGate',
+          'courierArrivedAtGateAt',
           'completedAt',
           'items_summary',
           'created_at',
@@ -333,6 +367,9 @@ service cloud.firestore {
         data.order_code is string && data.order_code.matches('^(CHES|CHS)-[A-Z0-9]{4,10}$') &&
         data.masked_customer_name is string && data.masked_customer_name.size() >= 1 && data.masked_customer_name.size() <= 100 &&
         data.status in [
+          'BELUM_BAYAR',
+          'PENDING_COD',
+          'CONFIRMED_COD',
           'PAID',
           'MENUNGGU',
           'DITERIMA',
@@ -342,6 +379,7 @@ service cloud.firestore {
           'KURIR_JALAN',
           'SELESAI',
           'DIBATALKAN',
+          'CANCELLED',
           'EXPIRED',
           'PERLU_CEK_ADMIN',
           'STOK_HABIS_REFUND',
@@ -378,10 +416,24 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Collection: orders (Zero-trust lock: contains admin-only HPP/profit fields; buyer history uses /api/orders & public_tracking)
+    // Collection: orders (Owner or admin reads only; server-only Admin SDK writes)
     match /orders/{orderId} {
-      allow list: if isAdmin();
-      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.uid == request.auth.uid ||
+          resource.data.user_id == request.auth.uid ||
+          resource.data.customer_uid == request.auth.uid
+        )
+      );
+      allow get: if isValidId(orderId) && (
+        isAdmin() || (
+          isSignedIn() && (
+            resource.data.uid == request.auth.uid ||
+            resource.data.user_id == request.auth.uid ||
+            resource.data.customer_uid == request.auth.uid
+          )
+        )
+      );
       allow create, update, delete: if false;
     }
 
@@ -409,6 +461,7 @@ service cloud.firestore {
           'photoURL',
           'emailVerified',
           'isBlacklisted',
+          'isCodBlocked',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -426,6 +479,7 @@ service cloud.firestore {
         (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 260000)) &&
         (!('emailVerified' in data) || data.emailVerified is bool) &&
         (!('isBlacklisted' in data) || data.isBlacklisted is bool) &&
+        (!('isCodBlocked' in data) || data.isCodBlocked is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -444,6 +498,7 @@ service cloud.firestore {
         incoming().freeDrinksAvailable == 0 &&
         (!('welcomeBonusClaimed' in incoming()) || incoming().welcomeBonusClaimed == false) &&
         (!('isBlacklisted' in incoming()) || incoming().isBlacklisted == false) &&
+        (!('isCodBlocked' in incoming()) || incoming().isCodBlocked == false) &&
         incoming().createdAt == request.time;
       allow update: if isValidId(userId) &&
         isValidUserProfile(incoming()) &&
@@ -478,6 +533,10 @@ service cloud.firestore {
             (
               !('isBlacklisted' in incoming()) ||
               (('isBlacklisted' in existing()) && incoming().isBlacklisted == existing().isBlacklisted)
+            ) &&
+            (
+              !('isCodBlocked' in incoming()) ||
+              (('isCodBlocked' in existing()) && incoming().isCodBlocked == existing().isCodBlocked)
             )
           )
         );
@@ -529,6 +588,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Collection: cod_blacklist (Server-only WhatsApp anti-fiktif COD blacklist)
+    match /cod_blacklist/{phone} {
+      allow read, write: if false;
+    }
+
     // Collection: idempotency_keys (Server-only checkout deduplication lock)
     match /idempotency_keys/{key} {
       allow read, write: if false;
@@ -567,6 +631,11 @@ service cloud.firestore {
 
     // Collection: admin_fcm_tokens (Server-only FCM Web Push device tokens for admin lock-screen alerts)
     match /admin_fcm_tokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    // Collection: audit_logs (Server-only audit logs; deny all client reads/writes, Admin SDK only)
+    match /audit_logs/{logId} {
       allow read, write: if false;
     }
   }

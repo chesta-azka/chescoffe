@@ -305,9 +305,8 @@ export function StorefrontClient() {
 
       <main className="flex-1 px-4 pt-4 pb-24 md:pb-10">
         {!storeSettings.is_open && !isLoading && (
-          <div className="mb-4 bg-white border border-black/5 rounded-2xl p-3.5 text-xs text-[#B91C1C]">
-            Toko sedang tutup saat ini. Anda tetap dapat melihat katalog menu
-            kami.
+          <div className="mb-4 glass-light border border-[#B91C1C]/20 rounded-2xl px-4 py-2.5 text-xs text-[#7F1D1D]">
+            Kedai sedang tutup sementara — kamu tetap bisa pilih menu &amp; simpan ke keranjang.
           </div>
         )}
 

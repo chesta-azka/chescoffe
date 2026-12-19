@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { MenuCatalogClient } from '@/components/MenuCatalogClient';
+import { MenuGridSkeleton } from '@/components/ProductSkeleton';
 
 export const metadata: Metadata = {
   title: 'Menu Lengkap — Chescoffe',
@@ -12,8 +13,10 @@ export default function MenuPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#F5F7F6] flex items-center justify-center text-sm text-[#4B5563]">
-          Memuat katalog menu Chescoffe...
+        <div className="min-h-screen bg-[#F5F7F6] px-4 sm:px-6 lg:px-8 py-8">
+          <div className="max-w-7xl mx-auto">
+            <MenuGridSkeleton count={6} />
+          </div>
         </div>
       }
     >

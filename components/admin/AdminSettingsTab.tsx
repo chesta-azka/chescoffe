@@ -10,10 +10,13 @@ import {
   Power,
   ReceiptText,
   Save,
+  ShoppingBag,
   Sparkles,
+  Store,
   TrendingUp,
 } from 'lucide-react';
-import type { StoreSettings } from '@/types';
+import type { StoreMode, StoreSettings } from '@/types';
+import { resolveStoreMode } from '@/lib/store-mode';
 import { formatRupiah } from '@/lib/cart-utils';
 import { DEFAULT_STORE_SETTINGS } from '@/lib/seed-data';
 import {
@@ -35,19 +38,20 @@ export interface AdminStoreSettingsUpdate {
   first_buyer_promo_type: 'FIXED' | 'PERCENT';
   first_buyer_promo_value: number;
   first_buyer_promo_max_discount: number;
+  cod_max_amount: number;
 }
 
 interface AdminSettingsTabProps {
   settings: StoreSettings;
   summary: TodayAdminSummary;
-  onToggleStoreOpen: (nextOpen: boolean) => Promise<void>;
+  onChangeStoreMode: (nextMode: StoreMode) => Promise<void>;
   onSaveSettings: (partial: AdminStoreSettingsUpdate) => Promise<void>;
 }
 
 export function AdminSettingsTab({
   settings,
   summary,
-  onToggleStoreOpen,
+  onChangeStoreMode,
   onSaveSettings,
 }: AdminSettingsTabProps) {
   const [baseFeeInput, setBaseFeeInput] = useState(
@@ -93,25 +97,34 @@ export function AdminSettingsTab({
   const [firstBuyerMaxDiscount, setFirstBuyerMaxDiscount] = useState(
     String(settings.first_buyer_promo_max_discount ?? 8000)
   );
+  const [codMaxAmountInput, setCodMaxAmountInput] = useState(
+    String(settings.cod_max_amount ?? 75000)
+  );
 
-  const [isTogglingOpen, setIsTogglingOpen] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState<StoreMode | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const handleToggleOpen = async () => {
-    setIsTogglingOpen(true);
+  const currentStoreMode: StoreMode = resolveStoreMode({
+    store_mode: settings.store_mode,
+    is_open: settings.is_open,
+  });
+
+  const handleSelectStoreMode = async (nextMode: StoreMode) => {
+    if (nextMode === currentStoreMode || switchingMode !== null) return;
+    setSwitchingMode(nextMode);
     setFormError(null);
     try {
-      await onToggleStoreOpen(!settings.is_open);
+      await onChangeStoreMode(nextMode);
     } catch (err) {
       setFormError(
         err instanceof Error
           ? err.message
-          : 'Gagal mengubah status buka/tutup toko.'
+          : 'Gagal mengubah mode operasional toko.'
       );
     } finally {
-      setIsTogglingOpen(false);
+      setSwitchingMode(null);
     }
   };
 
@@ -131,6 +144,7 @@ export function AdminSettingsTab({
 
     const parsedPromoValue = Number(firstBuyerValue);
     const parsedPromoMax = Number(firstBuyerMaxDiscount);
+    const parsedCodMax = Number(codMaxAmountInput);
 
     if (!Number.isFinite(parsedBase) || parsedBase < 0 || parsedBase > 500000) {
       setFormError('Tarif Zona Dalam (<= 1 km) tidak valid.');
@@ -184,6 +198,15 @@ export function AdminSettingsTab({
       return;
     }
 
+    if (
+      !Number.isFinite(parsedCodMax) ||
+      parsedCodMax < 10000 ||
+      parsedCodMax > 1000000
+    ) {
+      setFormError('Batas maksimal COD harus antara Rp 10.000 – Rp 1.000.000.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       await onSaveSettings({
@@ -198,6 +221,7 @@ export function AdminSettingsTab({
         first_buyer_promo_type: firstBuyerType,
         first_buyer_promo_value: Math.round(parsedPromoValue),
         first_buyer_promo_max_discount: Math.round(parsedPromoMax),
+        cod_max_amount: Math.round(parsedCodMax),
       });
       setSavedNotice(true);
     } catch (err) {
@@ -264,57 +288,122 @@ export function AdminSettingsTab({
         </div>
       </section>
 
-      {/* Big Store Open / Close Toggle */}
+      {/* iOS 3-Segment Store Mode Control (Buka | Pick-Up Only | Tutup) */}
       <section aria-labelledby="store-status-heading" className="space-y-2.5">
         <h2
           id="store-status-heading"
           className="text-sm font-semibold tracking-[-0.02em] text-[#0A1410]"
         >
-          Status Operasional Toko
+          Mode Operasional Toko
         </h2>
 
-        <div className="bg-white border border-black/5 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_4px_20px_rgba(0,61,41,0.05)]">
+        <div className="bg-white border border-black/5 rounded-2xl p-5 space-y-4 shadow-[0_4px_20px_rgba(0,61,41,0.05)]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
-                  settings.is_open ? 'bg-[#003D29]' : 'bg-[#B91C1C]'
+                  currentStoreMode === 'OPEN'
+                    ? 'bg-[#003D29]'
+                    : currentStoreMode === 'PICKUP_ONLY'
+                      ? 'bg-amber-500'
+                      : 'bg-[#B91C1C]'
                 }`}
               />
               <span
                 className={`text-sm font-semibold tracking-[-0.02em] ${
-                  settings.is_open ? 'text-[#003D29]' : 'text-[#B91C1C]'
+                  currentStoreMode === 'OPEN'
+                    ? 'text-[#003D29]'
+                    : currentStoreMode === 'PICKUP_ONLY'
+                      ? 'text-amber-800'
+                      : 'text-[#B91C1C]'
                 }`}
               >
-                {settings.is_open
-                  ? 'TOKO SEDANG BUKA'
-                  : 'TOKO SEDANG TUTUP'}
+                {currentStoreMode === 'OPEN'
+                  ? 'TOKO BUKA NORMAL (ANTAR & PICK-UP)'
+                  : currentStoreMode === 'PICKUP_ONLY'
+                    ? 'MODE PICK-UP ONLY (HUJAN / KURIR PENUH)'
+                    : 'TOKO SEDANG TUTUP'}
               </span>
             </div>
             <p className="text-xs text-[#4B5563] leading-relaxed">
-              {settings.is_open
-                ? 'Pelanggan dapat melihat menu dan langsung melakukan pemesanan.'
-                : 'Banner tutup tampil di storefront; pesanan baru sementara dihentikan.'}
+              {currentStoreMode === 'OPEN'
+                ? 'Pelanggan dapat memesan untuk diantar kurir maupun ambil sendiri di gerbang.'
+                : currentStoreMode === 'PICKUP_ONLY'
+                  ? 'Pengantaran kurir dinonaktifkan sementara; pesanan Ambil Sendiri (Pick-Up) tetap berjalan normal.'
+                  : 'Banner tutup tampil di storefront; pelanggan tetap bisa pilih menu & simpan keranjang.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={isTogglingOpen}
-            onClick={handleToggleOpen}
-            className={`h-12 px-5 rounded-xl text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-50 ${
-              settings.is_open
-                ? 'bg-[#B91C1C] text-white hover:bg-[#991B1B]'
-                : 'bg-[#003D29] text-white hover:bg-[#002B1D]'
-            }`}
+          <div
+            role="radiogroup"
+            aria-label="Pilih mode operasional kedai"
+            data-testid="admin-store-mode-segmented"
+            className="p-1.5 rounded-2xl bg-[#F5F7F6] border border-[#E5E7EB] grid grid-cols-1 sm:grid-cols-3 gap-1.5"
           >
-            {isTogglingOpen ? (
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
-            ) : (
-              <Power className="w-4 h-4" strokeWidth={1.5} />
-            )}
-            <span>{settings.is_open ? 'Tutup Toko Sekarang' : 'Buka Toko Sekarang'}</span>
-          </button>
+            {(
+              [
+                {
+                  id: 'OPEN' as const,
+                  label: 'Buka',
+                  sub: 'Antar & Pick-Up',
+                  icon: Store,
+                  activeClass: 'bg-[#003D29] text-white shadow-xs',
+                },
+                {
+                  id: 'PICKUP_ONLY' as const,
+                  label: 'Pick-Up Only',
+                  sub: 'Ambil Sendiri',
+                  icon: ShoppingBag,
+                  activeClass: 'bg-amber-600 text-white shadow-xs',
+                },
+                {
+                  id: 'CLOSED' as const,
+                  label: 'Tutup',
+                  sub: 'Kunci Checkout',
+                  icon: Power,
+                  activeClass: 'bg-[#B91C1C] text-white shadow-xs',
+                },
+              ] as const
+            ).map((option) => {
+              const isSelected = currentStoreMode === option.id;
+              const isBusy = switchingMode === option.id;
+              const Icon = option.icon;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  disabled={switchingMode !== null}
+                  data-testid={`store-mode-btn-${option.id}`}
+                  onClick={() => void handleSelectStoreMode(option.id)}
+                  className={`h-12 px-4 rounded-xl text-left transition-all flex items-center gap-2.5 cursor-pointer disabled:opacity-65 ${
+                    isSelected
+                      ? option.activeClass
+                      : 'bg-white text-[#4B5563] hover:text-[#0A1410] border border-black/5'
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold leading-tight truncate">
+                      {option.label}
+                    </span>
+                    <span
+                      className={`block text-[10px] leading-tight truncate ${
+                        isSelected ? 'text-white/80' : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {option.sub}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
@@ -389,24 +478,48 @@ export function AdminSettingsTab({
               </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="setting-wa-admin"
-                className="block text-xs font-medium text-[#0A1410] mb-1"
-              >
-                Nomor WhatsApp Admin
-              </label>
-              <input
-                id="setting-wa-admin"
-                type="tel"
-                value={waAdminInput}
-                onChange={(e) => setWaAdminInput(e.target.value)}
-                placeholder="0812xxxxxxxx atau 62812xxxxxxxx"
-                className="w-full h-10 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
-              />
-              <p className="mt-1 text-[11px] text-[#4B5563]">
-                Dipakai juga untuk tombol 1-klik WA &ldquo;Saya Sudah di Gerbang&rdquo;.
-              </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label
+                  htmlFor="setting-wa-admin"
+                  className="block text-xs font-medium text-[#0A1410] mb-1"
+                >
+                  Nomor WhatsApp Admin
+                </label>
+                <input
+                  id="setting-wa-admin"
+                  type="tel"
+                  value={waAdminInput}
+                  onChange={(e) => setWaAdminInput(e.target.value)}
+                  placeholder="0812xxxxxxxx atau 62812xxxxxxxx"
+                  className="w-full h-10 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
+                />
+                <p className="mt-1 text-[11px] text-[#4B5563]">
+                  Dipakai juga untuk tombol 1-klik WA &ldquo;Saya Sudah di Gerbang&rdquo;.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setting-cod-max"
+                  className="block text-xs font-medium text-[#0A1410] mb-1"
+                >
+                  Batas Maksimal COD (Rp)
+                </label>
+                <input
+                  id="setting-cod-max"
+                  type="number"
+                  min={10000}
+                  max={1000000}
+                  step={5000}
+                  value={codMaxAmountInput}
+                  onChange={(e) => setCodMaxAmountInput(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
+                />
+                <p className="mt-1 text-[11px] text-[#4B5563]">
+                  Default Rp 75.000. Pesanan di atas batas ini wajib QRIS di awal.
+                </p>
+              </div>
             </div>
           </div>
 

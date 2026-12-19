@@ -45,7 +45,7 @@ test('firestore.rules enforces zero-trust server-only writes, loyalty anti-cheat
   );
   assert.match(
     rules,
-    /match \/orders\/\{orderId\}[\s\S]*allow list: if isAdmin\(\);[\s\S]*allow get: if isValidId\(orderId\) && isAdmin\(\);[\s\S]*allow create, update, delete: if false;/
+    /match \/orders\/\{orderId\}[\s\S]*allow list: if isAdmin\(\)[\s\S]*allow get: if isValidId\(orderId\) && \([\s\S]*isAdmin\(\)[\s\S]*resource\.data\.uid == request\.auth\.uid[\s\S]*allow create, update, delete: if false;/
   );
   assert.match(
     rules,
@@ -63,6 +63,10 @@ test('firestore.rules enforces zero-trust server-only writes, loyalty anti-cheat
   );
   assert.match(
     rules,
+    /match \/cod_blacklist\/\{phone\}[\s\S]*allow read, write: if false;/
+  );
+  assert.match(
+    rules,
     /match \/idempotency_keys\/\{key\}[\s\S]*allow read, write: if false;/
   );
   assert.match(
@@ -74,8 +78,10 @@ test('firestore.rules enforces zero-trust server-only writes, loyalty anti-cheat
     /match \/vouchers\/\{voucherCode\}[\s\S]*allow read, write: if false;/
   );
 
-  // Standardized statuses including hardening states & Tahap 2 SIAP_DIAMBIL
+  // Standardized statuses including hardening states, Tahap 2 SIAP_DIAMBIL, and Anti-Fiktif COD
   for (const status of [
+    'PENDING_COD',
+    'CONFIRMED_COD',
     'MENUNGGU',
     'DITERIMA',
     'DIBUAT',
@@ -83,6 +89,7 @@ test('firestore.rules enforces zero-trust server-only writes, loyalty anti-cheat
     'DITERIMA_KURIR',
     'KURIR_JALAN',
     'SELESAI',
+    'CANCELLED',
     'EXPIRED',
     'PERLU_CEK_ADMIN',
     'STOK_HABIS_REFUND',
@@ -127,6 +134,10 @@ test('firestore.rules enforces zero-trust server-only writes, loyalty anti-cheat
     rules,
     /match \/admins\/\{adminId\}[\s\S]*allow write: if false;/
   );
+  assert.match(
+    rules,
+    /match \/audit_logs\/\{logId\}[\s\S]*allow read, write: if false;/
+  );
 });
 
 test('firebase-blueprint.json includes all collections without cost_price', () => {
@@ -147,6 +158,7 @@ test('firebase-blueprint.json includes all collections without cost_price', () =
     '/reviews/{orderCode}',
     '/claimed_phones/{phone}',
     '/blacklisted_phones/{phone}',
+    '/cod_blacklist/{phone}',
     '/idempotency_keys/{key}',
     '/admins/{adminId}',
   ]) {
@@ -178,5 +190,15 @@ test('database.rules.json blocks parent courier_locations dump and restricts wri
   assert.match(
     parsed.rules.courier_locations.$orderCode['.validate'],
     /updatedAt/
+  );
+  assert.equal(parsed.rules.courier_tracking.$orderCode['.read'], true);
+  assert.match(
+    parsed.rules.presence['.read'],
+    /chestacoffe@gmail\.com/
+  );
+  assert.equal(parsed.rules.presence['.write'], false);
+  assert.match(
+    parsed.rules.presence.$sessionId['.validate'],
+    /currentPath/
   );
 });

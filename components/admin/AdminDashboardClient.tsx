@@ -15,6 +15,7 @@ import {
   LogOut,
   MapPin,
   MessageSquareQuote,
+  Navigation,
   Radio,
   Settings,
   Store,
@@ -33,15 +34,21 @@ import {
   orderBy,
   query,
 } from 'firebase/firestore';
-import { ref as rtdbRef, set as rtdbSet } from 'firebase/database';
+import {
+  onDisconnect,
+  ref as rtdbRef,
+  remove as rtdbRemove,
+  set as rtdbSet,
+} from 'firebase/database';
 import { db, rtdb } from '@/lib/firebase/client';
 import { adminFetch } from '@/lib/adminFetch';
 import {
   buildGoogleMapsNavigationLink,
   COURIER_THROTTLE_MS,
-  roundCoordinate,
   shouldEmitLocationUpdate,
 } from '@/lib/tracking';
+import { shouldAcceptCourierGpsPoint } from '@/lib/gps-filter';
+import type { Coordinates } from '@/lib/shipping';
 import { useAuth } from '@/context/AuthContext';
 import { useUI } from '@/context/UIContext';
 import { AdminGuard } from '@/components/AdminGuard';
@@ -51,6 +58,8 @@ import { AdminVouchersTab } from '@/components/admin/AdminVouchersTab';
 import { AdminBannersTab } from '@/components/admin/AdminBannersTab';
 import { AdminReviewsTab } from '@/components/admin/AdminReviewsTab';
 import { AdminProfitTab } from '@/components/admin/AdminProfitTab';
+import { WaBotCard } from '@/components/admin/WaBotCard';
+import { AdminManualOrderModal } from '@/components/admin/AdminManualOrderModal';
 import {
   AdminSettingsTab,
   type AdminStoreSettingsUpdate,
@@ -66,6 +75,7 @@ import {
 import {
   computeTodaySummary,
   isIncomingOrderStatus,
+  isUnpaidQrisOrder,
   mapRawOrderToAdminRecord,
   type AdminOrderRecord,
 } from '@/lib/admin-utils';
@@ -86,6 +96,7 @@ import {
   getBrowserNotificationPermission,
   getSavedAdminFcmToken,
   registerAdminFcmPush,
+  sendAdminTestPush,
   subscribeForegroundAdminPush,
 } from '@/lib/fcm-client';
 import type {
@@ -93,8 +104,10 @@ import type {
   AdminProductVariant,
   OrderStatus,
   ProductVariantId,
+  StoreMode,
   StoreSettings,
 } from '@/types';
+import { isStoreOpenFromMode, resolveStoreMode } from '@/lib/store-mode';
 
 type AdminTab =
   | 'orders'
@@ -171,6 +184,7 @@ function AdminDashboardContent() {
   const [blacklistingOrderId, setBlacklistingOrderId] = useState<string | null>(
     null
   );
+  const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [togglingProductId, setTogglingProductId] = useState<string | null>(
     null
   );
@@ -184,6 +198,7 @@ function AdminDashboardContent() {
   const [pushStatus, setPushStatus] = useState<
     'idle' | 'loading' | 'active' | 'unsupported'
   >('idle');
+  const [testingPush, setTestingPush] = useState(false);
 
   const alertTrackerRef = useRef<OrderAlertTrackerState>(
     createInitialOrderAlertState()
@@ -218,9 +233,11 @@ function AdminDashboardContent() {
   // Process incoming orders from BOTH onSnapshot AND API polling identically
   const processIncomingOrders = useCallback(
     (nextOrders: AdminOrderRecord[]) => {
+      // Strictly isolate unpaid QRIS orders (BELUM_BAYAR / UNPAID) out of Admin dashboard, alerts, and summary
+      const confirmedOrders = nextOrders.filter((o) => !isUnpaidQrisOrder(o));
       const evaluation = detectNewAlertOrders(
         alertTrackerRef.current,
-        nextOrders
+        confirmedOrders
       );
       alertTrackerRef.current = evaluation.nextState;
 
@@ -242,7 +259,7 @@ function AdminDashboardContent() {
         showToast(msg, 'success');
       }
 
-      setOrders(nextOrders);
+      setOrders(confirmedOrders);
       setOrdersLoading(false);
     },
     [showToast]
@@ -360,12 +377,16 @@ function AdminDashboardContent() {
       ordersQuery,
       (snapshot) => {
         if (cancelled) return;
-        const nextOrders = snapshot.docs.map((d) =>
-          mapRawOrderToAdminRecord(d.id, d.data() as Record<string, unknown>)
-        );
+        const nextOrders = snapshot.docs
+          .map((d) =>
+            mapRawOrderToAdminRecord(d.id, d.data() as Record<string, unknown>)
+          )
+          .filter((o) => !isUnpaidQrisOrder(o));
         // Guard against empty snapshot if orders exist only with alternate timestamp field
         if (nextOrders.length > 0 || alertTrackerRef.current.initialized) {
           processIncomingOrders(nextOrders);
+        } else {
+          setOrdersLoading(false);
         }
       },
       (err) => {
@@ -511,30 +532,109 @@ function AdminDashboardContent() {
     };
   }, [user, isAdmin, showToast, fetchOrdersFromApi]);
 
-  // 3. Real-time Firestore listener for store_settings/main
+  // 3. Real-time sync for store_settings/main, canonical settings/store, & uncached /api/store-status
   useEffect(() => {
+    let cancelled = false;
+
+    const refreshStoreStatusFromApi = async () => {
+      try {
+        const res = await fetch(`/api/store-status?t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          storeMode?: unknown;
+          isOpen?: boolean;
+        };
+        const nextMode = resolveStoreMode({
+          storeMode: json.storeMode,
+          isOpen: json.isOpen,
+        });
+        if (!cancelled) {
+          setSettings((prev) => ({
+            ...prev,
+            store_mode: nextMode,
+            is_open: isStoreOpenFromMode(nextMode),
+          }));
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    };
+
+    void refreshStoreStatusFromApi();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshStoreStatusFromApi();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     if (!db) {
-      return;
+      return () => {
+        cancelled = true;
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
     }
 
-    const unsubscribe = onSnapshot(
+    const unsubMain = onSnapshot(
       doc(db, 'store_settings', 'main'),
       (snap) => {
         if (snap.exists()) {
-          const data = snap.data();
-          setSettings({
-            ...DEFAULT_STORE_SETTINGS,
-            ...(data as Partial<StoreSettings>),
-            id: snap.id,
+          const data = snap.data() as Partial<StoreSettings>;
+          setSettings((prev) => {
+            const resolvedMode = resolveStoreMode({
+              store_mode: data.store_mode ?? prev.store_mode,
+              is_open:
+                typeof data.is_open === 'boolean' ? data.is_open : undefined,
+            });
+            return {
+              ...DEFAULT_STORE_SETTINGS,
+              ...prev,
+              ...data,
+              store_mode: data.store_mode ?? prev.store_mode ?? resolvedMode,
+              is_open:
+                typeof data.is_open === 'boolean' ? data.is_open : prev.is_open,
+              id: snap.id,
+            };
           });
         }
       },
       (err) => {
-        console.error('Admin store settings listener error:', err);
+        console.warn('Admin store_settings listener warning:', err.message);
       }
     );
 
-    return () => unsubscribe();
+    const unsubCanonical = onSnapshot(
+      doc(db, 'settings', 'store'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as {
+            storeMode?: unknown;
+            store_mode?: unknown;
+            isOpen?: unknown;
+            is_open?: unknown;
+          };
+          const nextMode = resolveStoreMode(data);
+          setSettings((prev) => ({
+            ...prev,
+            store_mode: nextMode,
+            is_open: isStoreOpenFromMode(nextMode),
+          }));
+        }
+      },
+      (err) => {
+        console.warn('Admin settings/store listener warning:', err.message);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      unsubMain();
+      unsubCanonical();
+    };
   }, []);
 
   const todaySummary = useMemo(() => computeTodaySummary(orders), [orders]);
@@ -559,8 +659,13 @@ function AdminDashboardContent() {
     null
   );
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [sendingSignalOrderCode, setSendingSignalOrderCode] = useState<string | null>(
+    null
+  );
   const gpsWatchIdRef = useRef<number | null>(null);
   const gpsLastEmitRef = useRef<number | null>(null);
+  const gpsLastCoordsRef = useRef<Coordinates | null>(null);
+  const activeGpsOrderRef = useRef<string | null>(null);
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
 
   const releaseWakeLock = useCallback(async () => {
@@ -603,6 +708,9 @@ function AdminDashboardContent() {
   }, []);
 
   const stopLiveGpsBroadcast = useCallback(() => {
+    const prevOrder = activeGpsOrderRef.current;
+    activeGpsOrderRef.current = null;
+
     if (
       gpsWatchIdRef.current !== null &&
       typeof navigator !== 'undefined' &&
@@ -612,7 +720,20 @@ function AdminDashboardContent() {
       gpsWatchIdRef.current = null;
     }
     gpsLastEmitRef.current = null;
+    gpsLastCoordsRef.current = null;
     setActiveGpsOrderCode(null);
+
+    if (rtdb && prevOrder) {
+      const trackingNodeRef = rtdbRef(rtdb, `courier_tracking/${prevOrder}`);
+      const legacyLocationRef = rtdbRef(rtdb, `courier_locations/${prevOrder}`);
+      void Promise.all([
+        onDisconnect(trackingNodeRef).cancel().catch(() => {}),
+        onDisconnect(legacyLocationRef).cancel().catch(() => {}),
+        rtdbRemove(trackingNodeRef).catch(() => {}),
+        rtdbRemove(legacyLocationRef).catch(() => {}),
+      ]);
+    }
+
     void releaseWakeLock();
   }, [releaseWakeLock]);
 
@@ -628,6 +749,7 @@ function AdminDashboardContent() {
         return;
       }
 
+      activeGpsOrderRef.current = orderCode;
       setActiveGpsOrderCode(orderCode);
       const locked = await acquireWakeLock();
       showToast(
@@ -637,46 +759,96 @@ function AdminDashboardContent() {
         'success'
       );
 
+      if (rtdb) {
+        const trackingNodeRef = rtdbRef(rtdb, `courier_tracking/${orderCode}`);
+        const legacyLocationRef = rtdbRef(rtdb, `courier_locations/${orderCode}`);
+        void Promise.all([
+          onDisconnect(trackingNodeRef).remove().catch(() => {}),
+          onDisconnect(legacyLocationRef).remove().catch(() => {}),
+        ]);
+      }
+
+      const emitGpsSample = (pos: GeolocationPosition, isInitialFix: boolean) => {
+        if (activeGpsOrderRef.current !== orderCode) return;
+        const now = Date.now();
+        const decision = shouldAcceptCourierGpsPoint(gpsLastCoordsRef.current, {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          heading: pos.coords.heading,
+          speed: pos.coords.speed,
+          accuracy: pos.coords.accuracy,
+          updatedAt: now,
+        });
+
+        if (!decision.accepted) {
+          return;
+        }
+
+        if (
+          !isInitialFix &&
+          !shouldEmitLocationUpdate(
+            gpsLastEmitRef.current,
+            now,
+            COURIER_THROTTLE_MS
+          )
+        ) {
+          return;
+        }
+
+        gpsLastEmitRef.current = now;
+        gpsLastCoordsRef.current = {
+          lat: decision.point.lat,
+          lng: decision.point.lng,
+        };
+
+        if (rtdb) {
+          const rtdbPayload = {
+            lat: decision.point.lat,
+            lng: decision.point.lng,
+            heading: decision.point.heading,
+            speed: decision.point.speed,
+            accuracy: decision.point.accuracy,
+            updatedAt: decision.point.updatedAt,
+          };
+          void Promise.all([
+            rtdbSet(rtdbRef(rtdb, `courier_tracking/${orderCode}`), rtdbPayload),
+            rtdbSet(rtdbRef(rtdb, `courier_locations/${orderCode}`), {
+              ...rtdbPayload,
+              order_id: orderCode,
+              updated_at: decision.point.updatedAt,
+            }),
+          ]).catch(() => {
+            // Silent RTDB write retry on next GPS tick
+          });
+        }
+      };
+
+      const geoOptions: PositionOptions = {
+        enableHighAccuracy: true,
+        maximumAge: 1000,
+        timeout: 10000,
+      };
+
+      // 1. Immediate device GPS fix (zero hardcoded outlet coordinates)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          emitGpsSample(pos, true);
+        },
+        () => {
+          // Non-blocking: watchPosition & Mode Kurir stay available
+        },
+        geoOptions
+      );
+
+      // 2. Continuous watchPosition with jitter & accuracy filtering
       const watchId = navigator.geolocation.watchPosition(
         (pos) => {
-          const now = Date.now();
-          if (
-            !shouldEmitLocationUpdate(
-              gpsLastEmitRef.current,
-              now,
-              COURIER_THROTTLE_MS
-            )
-          ) {
-            return;
-          }
-          gpsLastEmitRef.current = now;
-          const lat = roundCoordinate(pos.coords.latitude, 5);
-          const lng = roundCoordinate(pos.coords.longitude, 5);
-          if (rtdb) {
-            void rtdbSet(rtdbRef(rtdb, `courier_locations/${orderCode}`), {
-              order_id: orderCode,
-              lat,
-              lng,
-              heading:
-                typeof pos.coords.heading === 'number' &&
-                Number.isFinite(pos.coords.heading)
-                  ? pos.coords.heading
-                  : null,
-              updatedAt: now,
-              updated_at: now,
-            }).catch(() => {
-              // Silent RTDB write retry on next GPS tick
-            });
-          }
+          emitGpsSample(pos, false);
         },
         () => {
           // Non-blocking: admin can still navigate via Google Maps
         },
-        {
-          enableHighAccuracy: true,
-          maximumAge: 3000,
-          timeout: 15000,
-        }
+        geoOptions
       );
 
       gpsWatchIdRef.current = watchId;
@@ -771,7 +943,40 @@ function AdminDashboardContent() {
     }
   };
 
-  // Blacklist COD buyer handler via Admin API route
+  // Quick Courier Signal handler (Hujan/Macet +5m or Saya di Depan Gerbang)
+  const handleCourierSignal = async (
+    orderCode: string,
+    action: 'DELAY_5M' | 'ARRIVED_GATE'
+  ) => {
+    if (sendingSignalOrderCode === orderCode) return;
+    setActionError(null);
+    setSendingSignalOrderCode(orderCode);
+    try {
+      await callAdminApi(
+        `/api/admin/orders/${encodeURIComponent(orderCode)}/courier-signal`,
+        'POST',
+        { action }
+      );
+      await fetchOrdersFromApi(false);
+      showToast(
+        action === 'DELAY_5M'
+          ? `Info Hujan / Macet (+5 mnt) terkirim ke pembeli #${orderCode}.`
+          : `Notifikasi tiba di gerbang terkirim ke pembeli #${orderCode}.`,
+        'success'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim sinyal kurir ke pembeli.';
+      setActionError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSendingSignalOrderCode(null);
+    }
+  };
+
+  // Mark COD order as fiktif: cancel order, restore stock, & blacklist buyer phone via Admin API route
   const handleBlacklistCod = async (order: AdminOrderRecord) => {
     setActionError(null);
     setBlacklistingOrderId(order.order_code);
@@ -780,9 +985,11 @@ function AdminDashboardContent() {
         phone: order.customer_phone,
         userId: order.user_id || order.customer_uid,
         orderCode: order.order_code,
-        reason: `Blacklist COD dari pesanan ${order.order_code}`,
+        cancelOrder: true,
+        reason: `Order COD fiktif dari pesanan ${order.order_code}`,
       });
-      const msg = `Blacklist COD aktif untuk ${order.customer_name} (+${order.customer_phone}).`;
+      await Promise.all([fetchOrdersFromApi(false), fetchAdminProducts()]);
+      const msg = `Order #${order.order_code} ditandai fiktif, dibatalkan & WA +${order.customer_phone} diblokir dari COD.`;
       setNewOrderToast(msg);
       showToast(msg, 'info');
     } catch (err) {
@@ -790,7 +997,7 @@ function AdminDashboardContent() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal menambahkan pembeli ke Blacklist COD.';
+          : 'Gagal menandai order fiktif & memblokir COD.';
       setActionError(msg);
       showToast(msg, 'error');
     } finally {
@@ -939,13 +1146,59 @@ function AdminDashboardContent() {
     }
   };
 
-  // Toggle store open/close via Admin API route
-  const handleToggleStoreOpen = async (nextOpen: boolean) => {
+  // Switch 3-mode store status (OPEN | PICKUP_ONLY | CLOSED) via Admin API route
+  const handleChangeStoreMode = async (nextMode: StoreMode) => {
     setActionError(null);
-    await callAdminApi('/api/admin/settings', 'PATCH', { is_open: nextOpen });
+    const previousOpen = settings.is_open;
+    const previousMode = settings.store_mode ?? (previousOpen ? 'OPEN' : 'CLOSED');
+    setSettings((prev) => ({
+      ...prev,
+      store_mode: nextMode,
+      is_open: isStoreOpenFromMode(nextMode),
+    }));
+    try {
+      const res = await adminFetch<{
+        ok?: boolean;
+        storeMode?: StoreMode;
+        isOpen?: boolean;
+      }>('/api/admin/store-status', {
+        method: 'POST',
+        body: { storeMode: nextMode },
+      });
+      const confirmedMode = resolveStoreMode({
+        storeMode: res.storeMode ?? nextMode,
+        isOpen: res.isOpen,
+      });
+      setSettings((prev) => ({
+        ...prev,
+        store_mode: confirmedMode,
+        is_open: isStoreOpenFromMode(confirmedMode),
+      }));
+      showToast(
+        confirmedMode === 'OPEN'
+          ? 'Kedai Sekarang BUKA'
+          : confirmedMode === 'PICKUP_ONLY'
+            ? 'Mode Pick-Up Only Aktif'
+            : 'Kedai Sekarang TUTUP',
+        'success'
+      );
+    } catch (err) {
+      setSettings((prev) => ({
+        ...prev,
+        store_mode: previousMode,
+        is_open: previousOpen,
+      }));
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengubah mode operasional toko.';
+      setActionError(msg);
+      showToast(msg, 'error');
+      throw err;
+    }
   };
 
-  // Save shipping fees, pickup gate & first-buyer promo via Admin API route
+  // Save shipping fees, pickup gate, first-buyer promo & COD max limit via Admin API route
   const handleSaveStoreSettings = async (partial: AdminStoreSettingsUpdate) => {
     setActionError(null);
     await callAdminApi(
@@ -953,6 +1206,10 @@ function AdminDashboardContent() {
       'PATCH',
       partial as unknown as Record<string, unknown>
     );
+    setSettings((prev) => ({
+      ...prev,
+      ...partial,
+    }));
   };
 
   const handleUnlockAndTestAudio = async () => {
@@ -985,19 +1242,59 @@ function AdminDashboardContent() {
     if (pushStatus === 'loading') return;
     setActionError(null);
     setPushStatus('loading');
-    const result = await registerAdminFcmPush();
-    if (result.ok) {
-      setPushStatus('active');
-      showToast(
-        'Notifikasi HP (Layar Mati) aktif! Orderan baru akan berbunyi meski layar mati.',
-        'success'
-      );
-    } else {
-      setPushStatus('idle');
+    let nextStatus: 'idle' | 'active' | 'unsupported' = 'idle';
+    try {
+      const result = await registerAdminFcmPush();
+      if (result.ok) {
+        nextStatus = 'active';
+        showToast(
+          'Notifikasi HP (Layar Mati) aktif! Orderan baru akan berbunyi meski layar mati.',
+          'success'
+        );
+      } else {
+        if (result.unsupported) {
+          nextStatus = 'unsupported';
+        }
+        const errMsg =
+          result.error || 'Gagal mengaktifkan notifikasi HP (layar mati).';
+        setActionError(errMsg);
+        showToast(errMsg, 'error');
+      }
+    } catch (err) {
       const errMsg =
-        result.error || 'Gagal mengaktifkan notifikasi HP (layar mati).';
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengaktifkan notifikasi HP (layar mati).';
       setActionError(errMsg);
       showToast(errMsg, 'error');
+    } finally {
+      setPushStatus(nextStatus);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    if (testingPush) return;
+    setTestingPush(true);
+    try {
+      const result = await sendAdminTestPush();
+      if (result.ok) {
+        showToast(
+          `Notifikasi tes terkirim ke ${result.sent ?? 1} perangkat!`,
+          'success'
+        );
+      } else {
+        showToast(
+          result.error || 'Gagal mengirim notifikasi tes ke perangkat.',
+          'error'
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengirim tes notifikasi.',
+        'error'
+      );
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -1037,10 +1334,20 @@ function AdminDashboardContent() {
             <span className="flex items-center gap-2 text-xs font-medium text-[#0A1410]">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  settings.is_open ? 'bg-[#003D29]' : 'bg-[#B91C1C]'
+                  settings.store_mode === 'PICKUP_ONLY'
+                    ? 'bg-amber-500'
+                    : settings.is_open
+                      ? 'bg-[#003D29]'
+                      : 'bg-[#B91C1C]'
                 }`}
               />
-              <span>{settings.is_open ? 'Outlet Buka' : 'Outlet Tutup'}</span>
+              <span>
+                {settings.store_mode === 'PICKUP_ONLY'
+                  ? 'Pick-Up Only'
+                  : settings.is_open
+                    ? 'Outlet Buka'
+                    : 'Outlet Tutup'}
+              </span>
             </span>
             <span className="font-mono tabular-nums text-[11px] text-[#4B5563]">
               {settings.open_hour}–{settings.close_hour}
@@ -1220,31 +1527,42 @@ function AdminDashboardContent() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleEnableFcmPush()}
-            disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
-            className={`w-full h-9 px-3 rounded-lg border text-xs font-medium transition-colors flex items-center justify-between gap-2 cursor-pointer disabled:opacity-60 ${
-              pushStatus === 'active'
-                ? 'bg-[#E6F2EE] border-[#003D29]/30 text-[#003D29]'
-                : 'bg-white border-[#E5E7EB] text-[#0A1410] hover:border-[#003D29]/40'
-            }`}
-          >
-            <span className="inline-flex items-center gap-1.5 min-w-0">
-              {pushStatus === 'loading' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
-              ) : pushStatus === 'active' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.5} />
-              ) : (
-                <BellRing className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.5} />
-              )}
-              <span className="truncate">
-                {pushStatus === 'active'
-                  ? 'Notif HP Aktif'
-                  : 'Aktifkan Notif HP (Layar Mati)'}
+          {pushStatus === 'active' ? (
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 h-9 px-3 rounded-lg bg-[#E6F2EE] border border-[#003D29]/30 text-xs font-semibold text-[#003D29] flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.75} />
+                <span className="truncate">Notif HP Aktif</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSendTestPush()}
+                disabled={testingPush}
+                className="h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                {testingPush ? 'Mengirim...' : 'Tes Notif'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleEnableFcmPush()}
+              disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
+              className="w-full h-9 px-3 rounded-lg bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors flex items-center justify-between gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                {pushStatus === 'loading' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
+                ) : (
+                  <BellRing className="w-3.5 h-3.5 text-[#003D29] shrink-0" strokeWidth={1.5} />
+                )}
+                <span className="truncate">
+                  {pushStatus === 'unsupported'
+                    ? 'Notif Perlu PWA'
+                    : 'Aktifkan Notif HP (Layar Mati)'}
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+          )}
 
           <Link
             href="/"
@@ -1347,29 +1665,40 @@ function AdminDashboardContent() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleEnableFcmPush()}
-              disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
-              className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
-                pushStatus === 'active'
-                  ? 'bg-[#E6F2EE] border-[#003D29]/30 text-[#003D29]'
-                  : 'bg-[#003D29] border-[#003D29] text-white hover:bg-[#002B1D]'
-              }`}
-            >
-              {pushStatus === 'loading' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
-              ) : pushStatus === 'active' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-              ) : (
-                <BellRing className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
-              )}
-              <span>
-                {pushStatus === 'active'
-                  ? 'Notif HP Aktif'
-                  : 'Aktifkan Notif HP (Layar Mati)'}
-              </span>
-            </button>
+            {pushStatus === 'active' ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="h-9 px-3 rounded-xl bg-[#E6F2EE] border border-[#003D29]/30 text-xs font-semibold text-[#003D29] inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>Notif HP Aktif</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSendTestPush()}
+                  disabled={testingPush}
+                  className="h-9 px-3 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  {testingPush ? 'Mengirim...' : 'Tes Notif'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleEnableFcmPush()}
+                disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
+                className="h-9 px-3 rounded-xl bg-[#003D29] border border-[#003D29] text-white hover:bg-[#002B1D] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                {pushStatus === 'loading' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={1.5} />
+                ) : (
+                  <BellRing className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+                )}
+                <span>
+                  {pushStatus === 'unsupported'
+                    ? 'Pasang PWA utk Notif'
+                    : 'Aktifkan Notif HP (Layar Mati)'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1476,11 +1805,11 @@ function AdminDashboardContent() {
                   Tes Suara
                 </button>
 
-                {pushStatus !== 'active' && pushStatus !== 'unsupported' && (
+                {pushStatus !== 'active' && (
                   <button
                     type="button"
                     onClick={() => void handleEnableFcmPush()}
-                    disabled={pushStatus === 'loading'}
+                    disabled={pushStatus === 'loading' || pushStatus === 'unsupported'}
                     className="h-9 px-3.5 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
                   >
                     {pushStatus === 'loading' ? (
@@ -1488,10 +1817,31 @@ function AdminDashboardContent() {
                     ) : (
                       <BellRing className="w-3.5 h-3.5" strokeWidth={1.5} />
                     )}
-                    <span>Aktifkan Notif HP (Layar Mati)</span>
+                    <span>
+                      {pushStatus === 'unsupported'
+                        ? 'Pasang PWA utk Notif'
+                        : 'Aktifkan Notif HP (Layar Mati)'}
+                    </span>
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {pushStatus === 'active' && (
+            <div className="lg:hidden rounded-2xl bg-[#E6F2EE]/80 border border-[#003D29]/20 px-4 py-2.5 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#003D29]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>Notif HP Aktif</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSendTestPush()}
+                disabled={testingPush}
+                className="h-8 px-3 rounded-lg bg-white border border-[#003D29]/20 text-xs font-semibold text-[#003D29] hover:bg-white/90 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {testingPush ? 'Mengirim...' : 'Tes Notif'}
+              </button>
             </div>
           )}
 
@@ -1563,18 +1913,24 @@ function AdminDashboardContent() {
           )}
 
           {activeTab === 'orders' && (
-            <AdminOrdersTab
-              orders={orders}
-              isLoading={ordersLoading}
-              isRefreshing={ordersRefreshing}
-              updatingOrderId={updatingOrderId}
-              blacklistingOrderId={blacklistingOrderId}
-              activeGpsOrderCode={activeGpsOrderCode}
-              wakeLockActive={wakeLockActive}
-              onUpdateStatus={handleUpdateOrderStatus}
-              onBlacklistCod={handleBlacklistCod}
-              onRefreshOrders={() => fetchOrdersFromApi(true)}
-            />
+            <div className="space-y-4">
+              <WaBotCard />
+              <AdminOrdersTab
+                orders={orders}
+                isLoading={ordersLoading}
+                isRefreshing={ordersRefreshing}
+                updatingOrderId={updatingOrderId}
+                sendingSignalOrderCode={sendingSignalOrderCode}
+                blacklistingOrderId={blacklistingOrderId}
+                activeGpsOrderCode={activeGpsOrderCode}
+                wakeLockActive={wakeLockActive}
+                onUpdateStatus={handleUpdateOrderStatus}
+                onCourierSignal={handleCourierSignal}
+                onBlacklistCod={handleBlacklistCod}
+                onRefreshOrders={() => fetchOrdersFromApi(true)}
+                onOpenManualOrder={() => setManualOrderOpen(true)}
+              />
+            </div>
           )}
 
           {activeTab === 'menu' && (
@@ -1657,16 +2013,29 @@ function AdminDashboardContent() {
                 <AdminReviewsTab />
               ) : (
                 <AdminSettingsTab
-                  key={`${settings.delivery_base_fee}-${settings.delivery_per_km_fee}-${settings.max_delivery_km}-${settings.admin_whatsapp ?? ''}-${settings.pickup_gate_name ?? ''}-${settings.pickup_gate_lat ?? ''}-${settings.pickup_gate_lng ?? ''}-${String(settings.first_buyer_promo_enabled)}-${settings.first_buyer_promo_type ?? ''}-${settings.first_buyer_promo_value ?? ''}-${settings.first_buyer_promo_max_discount ?? ''}`}
+                  key={`${settings.delivery_base_fee}-${settings.delivery_per_km_fee}-${settings.max_delivery_km}-${settings.admin_whatsapp ?? ''}-${settings.cod_max_amount ?? 75000}-${settings.pickup_gate_name ?? ''}-${settings.pickup_gate_lat ?? ''}-${settings.pickup_gate_lng ?? ''}-${String(settings.first_buyer_promo_enabled)}-${settings.first_buyer_promo_type ?? ''}-${settings.first_buyer_promo_value ?? ''}-${settings.first_buyer_promo_max_discount ?? ''}`}
                   settings={settings}
                   summary={todaySummary}
-                  onToggleStoreOpen={handleToggleStoreOpen}
+                  onChangeStoreMode={handleChangeStoreMode}
                   onSaveSettings={handleSaveStoreSettings}
                 />
               )}
             </div>
           )}
         </main>
+
+        <AdminManualOrderModal
+          isOpen={manualOrderOpen}
+          onClose={() => setManualOrderOpen(false)}
+          products={products}
+          onOrderCreated={async (orderCode) => {
+            await Promise.all([fetchOrdersFromApi(false), fetchAdminProducts()]);
+            showToast(
+              `Pesanan Kasir Mini #${orderCode} berhasil dicatat.`,
+              'success'
+            );
+          }}
+        />
       </div>
 
       {/* Mobile Floating Pill Apple Glass Bottom Bar (Admin Isolated, 5 Tabs) */}

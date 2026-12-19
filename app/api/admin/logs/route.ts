@@ -4,6 +4,8 @@ import { verifyAdminRequest } from '@/lib/verifyAdmin';
 import type { AuditLogCategory, AuditLogEntry } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 const VALID_CATEGORIES = new Set<AuditLogCategory>([
   'ORDER',

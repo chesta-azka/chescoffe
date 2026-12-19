@@ -56,6 +56,8 @@ test('normalizeSugarLevel and normalizeIceLevel validate options and limit ice t
 
   assert.equal(normalizeIceLevel('Pisah Es', 'cup', 'Ice'), 'Pisah Es');
   assert.equal(normalizeIceLevel('Less Ice', 'cup', 'Ice'), 'Less Ice');
+  assert.equal(normalizeIceLevel('No Ice', 'cup', 'Ice'), 'No Ice');
+  assert.equal(normalizeIceLevel('Normal', 'cup', 'Ice'), 'Normal Ice');
   assert.equal(normalizeIceLevel('Normal Ice', 'cup', 'Hot'), undefined);
   assert.equal(normalizeIceLevel('Pisah Es', '1liter', 'Ice'), undefined);
 });

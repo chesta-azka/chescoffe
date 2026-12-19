@@ -3,8 +3,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useReducedMotion,
+} from 'framer-motion';
+import {
+  Bike,
   ChevronDown,
   Coffee,
   LogIn,
@@ -32,6 +38,7 @@ import {
   CART_BADGE_POP_TRANSITION,
   CHESCOFFE_EASE,
   CONTEXTUAL_POPOVER_VARIANTS,
+  RESPONSIVE_SPRING,
 } from '@/lib/motion';
 import { MotionButton, MotionLink } from '@/components/ui/MotionButton';
 import { PWAInstallButton } from '@/components/PWAInstallButton';
@@ -113,12 +120,27 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
 
   const avatarSrc = userProfile?.photoURL || user?.photoURL || null;
 
-  const navLinkClass = (active: boolean) =>
-    `text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-      active
-        ? 'text-[#003D29] font-semibold'
-        : 'text-[#4B5563] hover:text-[#003D29]'
-    }`;
+  const prefersReducedMotion = useReducedMotion();
+
+  const navItems: Array<{ href: string; label: string; active: boolean }> = [
+    { href: '/', label: 'Beranda', active: pathname === '/' },
+    { href: '/menu', label: 'Menu', active: pathname === '/menu' },
+    { href: '/orders', label: 'Pesanan Saya', active: pathname === '/orders' },
+    ...(isAdmin
+      ? [
+          {
+            href: '/admin',
+            label: 'Admin',
+            active: pathname?.startsWith('/admin') ?? false,
+          },
+          {
+            href: '/courier',
+            label: 'Kurir',
+            active: pathname?.startsWith('/courier') ?? false,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <>
@@ -154,38 +176,45 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
             </div>
           </div>
 
-          <nav
-            aria-label="Navigasi utama"
-            className="hidden md:flex items-center gap-6"
-          >
-            <Link href="/" className={navLinkClass(pathname === '/')}>
-              Beranda
-            </Link>
-            <Link href="/menu" className={navLinkClass(pathname === '/menu')}>
-              Menu
-            </Link>
-            <Link
-              href="/orders"
-              className={navLinkClass(pathname === '/orders')}
+          <LayoutGroup id="desktop-navbar">
+            <nav
+              aria-label="Navigasi utama"
+              className="hidden md:flex items-center gap-1.5"
             >
-              Pesanan Saya
-            </Link>
-            <button
-              type="button"
-              onClick={openTrackModal}
-              className="text-sm font-medium text-[#4B5563] hover:text-[#003D29] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            >
-              Lacak Pesanan
-            </button>
-            {isAdmin && (
-              <Link
-                href="/admin"
-                className={navLinkClass(pathname?.startsWith('/admin') ?? false)}
+              {navItems.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={item.active ? 'page' : undefined}
+                  className={`relative px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    item.active
+                      ? 'text-[#003D29] font-semibold'
+                      : 'text-[#4B5563] hover:text-[#003D29]'
+                  }`}
+                >
+                  {item.active && (
+                    <motion.span
+                      layoutId="activePill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0.12 }
+                          : RESPONSIVE_SPRING
+                      }
+                      className="absolute inset-0 rounded-full bg-[#E6F2EE]"
+                    />
+                  )}
+                  <span className="relative z-10">{item.label}</span>
+                </Link>
+              ))}
+              <button
+                type="button"
+                onClick={openTrackModal}
+                className="px-3.5 py-1.5 rounded-full text-sm font-medium text-[#4B5563] hover:text-[#003D29] hover:bg-black/4 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
-                Admin
-              </Link>
-            )}
-          </nav>
+                Lacak Pesanan
+              </button>
+            </nav>
+          </LayoutGroup>
 
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton variant="compact" />
@@ -344,15 +373,26 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
                             </span>
                           </Link>
                           {isAdmin && (
-                            <Link
-                              href="/admin"
-                              role="menuitem"
-                              onClick={() => setProfileMenuOpen(false)}
-                              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
-                              <span>Dashboard Admin</span>
-                            </Link>
+                            <>
+                              <Link
+                                href="/admin"
+                                role="menuitem"
+                                onClick={() => setProfileMenuOpen(false)}
+                                className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Dashboard Admin</span>
+                              </Link>
+                              <Link
+                                href="/courier"
+                                role="menuitem"
+                                onClick={() => setProfileMenuOpen(false)}
+                                className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#003D29] hover:bg-[#E6F2EE] transition-colors"
+                              >
+                                <Bike className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Mode Kurir Live</span>
+                              </Link>
+                            </>
                           )}
                           <button
                             type="button"

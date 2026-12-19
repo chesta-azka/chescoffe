@@ -1,5 +1,6 @@
 import {
   isIncomingOrderStatus,
+  isUnpaidQrisOrder,
   isUrgentOrderStatus,
   normalizeToStandardStatus,
   type AdminOrderRecord,
@@ -29,10 +30,11 @@ export function createInitialOrderAlertState(): OrderAlertTrackerState {
  *
  * Rules:
  * 1. First hydration load NEVER rings the alarm — it seeds seenStatusByCode.
- * 2. Subsequent updates trigger `newlyUrgent` if an order newly enters PERLU_CEK_ADMIN or STOK_HABIS_REFUND.
- * 3. Subsequent updates trigger `newlyIncoming` if:
+ * 2. Unpaid QRIS orders (BELUM_BAYAR / UNPAID) are skipped completely until PAID.
+ * 3. Subsequent updates trigger `newlyUrgent` if an order newly enters PERLU_CEK_ADMIN or STOK_HABIS_REFUND.
+ * 4. Subsequent updates trigger `newlyIncoming` if:
  *    - a brand-new order_code arrives with status PAID, MENUNGGU, or DITERIMA; OR
- *    - a previously seen MENUNGGU order transitions to PAID / DITERIMA (e.g., QRIS paid!).
+ *    - a previously seen MENUNGGU order transitions to PAID / DITERIMA.
  */
 export function detectNewAlertOrders(
   prevState: OrderAlertTrackerState,
@@ -40,6 +42,7 @@ export function detectNewAlertOrders(
 ): OrderAlertEvaluation {
   const nextSeen = new Map<string, string>();
   for (const order of orders) {
+    if (isUnpaidQrisOrder(order)) continue;
     nextSeen.set(order.order_code, normalizeToStandardStatus(order.status));
   }
 
@@ -58,6 +61,7 @@ export function detectNewAlertOrders(
   const newlyIncoming: AdminOrderRecord[] = [];
 
   for (const order of orders) {
+    if (isUnpaidQrisOrder(order)) continue;
     const prevNorm = prevState.seenStatusByCode.get(order.order_code);
     const currNorm = normalizeToStandardStatus(order.status);
 

@@ -8,9 +8,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Banknote,
-  Bike,
+  BellRing,
   Camera,
   CheckCircle2,
+  CloudRain,
   ExternalLink,
   Loader2,
   MapPin,
@@ -24,7 +25,16 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  where,
+  type DocumentData,
+} from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { useAuth } from '@/context/AuthContext';
 import { AdminGuard } from '@/components/AdminGuard';
@@ -100,6 +110,9 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
   const [isStarting, setIsStarting] = useState(false);
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [uploadStatusText, setUploadStatusText] = useState<string | null>(null);
+  const [sendingSignal, setSendingSignal] = useState<'DELAY_5M' | 'ARRIVED_GATE' | null>(null);
+  const [signalFeedback, setSignalFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [origin, setOrigin] = useState<string>('');
 
@@ -125,78 +138,132 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
       return;
     }
 
+    const activeDb = db;
+    const normalizedCode = orderCode.trim().toUpperCase();
+    let cancelled = false;
+    let fallbackUnsub: (() => void) | null = null;
+    let fallbackAttempted = false;
+
+    const applySnapshotData = (data: DocumentData) => {
+      const rawItems = Array.isArray(data.items_summary)
+        ? data.items_summary
+        : [];
+      const items: AdminOrderItem[] = rawItems.map(
+        (entry: Record<string, unknown>) => ({
+          product_id: String(entry.product_id ?? ''),
+          product_name: String(entry.product_name ?? 'Menu Chescoffe'),
+          temperature: String(entry.temperature ?? 'Ice'),
+          sugar_level: String(entry.sugar_level ?? 'Normal'),
+          selected_addons: Array.isArray(entry.selected_addons)
+            ? (entry.selected_addons as AdminOrderItem['selected_addons'])
+            : [],
+          note: typeof entry.note === 'string' ? entry.note : '',
+          quantity: Number(entry.quantity ?? 1),
+          unit_price: Number(entry.unit_price ?? 0),
+          line_total: Number(entry.line_total ?? 0),
+        })
+      );
+
+      const existingProof =
+        typeof data.deliveryProofPhoto === 'string' &&
+        data.deliveryProofPhoto.trim()
+          ? data.deliveryProofPhoto.trim()
+          : null;
+
+      setOrder({
+        order_code: String(data.order_code ?? normalizedCode),
+        user_id: typeof data.user_id === 'string' ? data.user_id : null,
+        customer_uid: String(data.customer_uid ?? 'guest'),
+        customer_name: String(data.customer_name ?? 'Pelanggan'),
+        customer_phone: String(data.customer_phone ?? ''),
+        delivery_address: String(data.delivery_address ?? ''),
+        delivery_landmark: String(data.delivery_landmark ?? ''),
+        delivery_lat:
+          typeof data.delivery_lat === 'number' ? data.delivery_lat : null,
+        delivery_lng:
+          typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
+        distance_km:
+          typeof data.distance_km === 'number' ? data.distance_km : null,
+        subtotal: Number(data.subtotal ?? 0),
+        member_discount_amount: Number(data.member_discount_amount ?? 0),
+        free_drink_discount_amount: Number(
+          data.free_drink_discount_amount ?? 0
+        ),
+        delivery_fee: Number(data.delivery_fee ?? 0),
+        grand_total: Number(data.grand_total ?? 0),
+        payment_method: String(data.payment_method ?? 'qris'),
+        status: (data.status as OrderStatus) ?? 'DITERIMA_KURIR',
+        deliveryProofPhoto: existingProof,
+        loyalty_stamp_awarded: Boolean(
+          data.loyalty_stamp_awarded ?? data.stampAwarded
+        ),
+        items_summary: items,
+      });
+
+      if (existingProof) {
+        setProofPreviewUrl((prev) => prev ?? existingProof);
+      }
+      setLoading(false);
+    };
+
     const unsubscribe = onSnapshot(
-      doc(db, 'orders', orderCode),
-      (snap) => {
+      doc(activeDb, 'orders', normalizedCode),
+      async (snap) => {
+        if (cancelled) return;
         if (snap.exists()) {
-          const data = snap.data();
-          const rawItems = Array.isArray(data.items_summary)
-            ? data.items_summary
-            : [];
-          const items: AdminOrderItem[] = rawItems.map(
-            (entry: Record<string, unknown>) => ({
-              product_id: String(entry.product_id ?? ''),
-              product_name: String(entry.product_name ?? 'Menu Chescoffe'),
-              temperature: String(entry.temperature ?? 'Ice'),
-              sugar_level: String(entry.sugar_level ?? 'Normal'),
-              selected_addons: Array.isArray(entry.selected_addons)
-                ? (entry.selected_addons as AdminOrderItem['selected_addons'])
-                : [],
-              note: typeof entry.note === 'string' ? entry.note : '',
-              quantity: Number(entry.quantity ?? 1),
-              unit_price: Number(entry.unit_price ?? 0),
-              line_total: Number(entry.line_total ?? 0),
-            })
-          );
-
-          const existingProof =
-            typeof data.deliveryProofPhoto === 'string' &&
-            data.deliveryProofPhoto.trim()
-              ? data.deliveryProofPhoto.trim()
-              : null;
-
-          setOrder({
-            order_code: String(data.order_code ?? orderCode),
-            user_id: typeof data.user_id === 'string' ? data.user_id : null,
-            customer_uid: String(data.customer_uid ?? 'guest'),
-            customer_name: String(data.customer_name ?? 'Pelanggan'),
-            customer_phone: String(data.customer_phone ?? ''),
-            delivery_address: String(data.delivery_address ?? ''),
-            delivery_landmark: String(data.delivery_landmark ?? ''),
-            delivery_lat:
-              typeof data.delivery_lat === 'number' ? data.delivery_lat : null,
-            delivery_lng:
-              typeof data.delivery_lng === 'number' ? data.delivery_lng : null,
-            distance_km:
-              typeof data.distance_km === 'number' ? data.distance_km : null,
-            subtotal: Number(data.subtotal ?? 0),
-            member_discount_amount: Number(data.member_discount_amount ?? 0),
-            free_drink_discount_amount: Number(
-              data.free_drink_discount_amount ?? 0
-            ),
-            delivery_fee: Number(data.delivery_fee ?? 0),
-            grand_total: Number(data.grand_total ?? 0),
-            payment_method: String(data.payment_method ?? 'qris'),
-            status: (data.status as OrderStatus) ?? 'DITERIMA_KURIR',
-            deliveryProofPhoto: existingProof,
-            loyalty_stamp_awarded: Boolean(data.loyalty_stamp_awarded),
-            items_summary: items,
-          });
-
-          if (existingProof) {
-            setProofPreviewUrl((prev) => prev ?? existingProof);
-          }
-        } else {
-          setOrder(null);
+          applySnapshotData(snap.data());
+          return;
         }
-        setLoading(false);
+
+        if (!fallbackAttempted) {
+          fallbackAttempted = true;
+          try {
+            const fallbackQuery = query(
+              collection(activeDb, 'orders'),
+              where('order_code', '==', normalizedCode),
+              limit(1)
+            );
+            const fallbackSnap = await getDocs(fallbackQuery);
+            if (cancelled) return;
+            if (!fallbackSnap.empty) {
+              const matchedDoc = fallbackSnap.docs[0];
+              fallbackUnsub = onSnapshot(
+                matchedDoc.ref,
+                (altSnap) => {
+                  if (cancelled) return;
+                  if (altSnap.exists()) {
+                    applySnapshotData(altSnap.data());
+                  } else {
+                    setOrder(null);
+                    setLoading(false);
+                  }
+                },
+                () => {
+                  if (!cancelled) setLoading(false);
+                }
+              );
+              return;
+            }
+          } catch {
+            // Fall through to not found state
+          }
+        }
+
+        if (!fallbackUnsub) {
+          setOrder(null);
+          setLoading(false);
+        }
       },
       () => {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      if (fallbackUnsub) fallbackUnsub();
+    };
   }, [orderCode]);
 
   const geofence = useMemo(() => {
@@ -295,6 +362,53 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     }
   };
 
+  const handleSendQuickSignal = async (action: 'DELAY_5M' | 'ARRIVED_GATE') => {
+    if (sendingSignal) return;
+    setActionError(null);
+    setSignalFeedback(null);
+    setSendingSignal(action);
+    try {
+      const idToken = (await getIdToken()) || (await getIdToken(true));
+      if (!idToken) {
+        throw new Error(
+          'Sesi kurir belum terverifikasi. Muat ulang halaman dan coba lagi.'
+        );
+      }
+
+      const res = await fetch(
+        `/api/admin/orders/${encodeURIComponent(orderCode)}/courier-signal`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ action }),
+        }
+      );
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(payload.error || 'Gagal mengirim pembaruan ke pembeli.');
+      }
+
+      setSignalFeedback(
+        action === 'DELAY_5M'
+          ? 'Estimasi +5 menit & status hujan/macet berhasil dikirim ke pembeli.'
+          : 'Notifikasi tiba di depan gerbang berhasil dikirim ke pembeli.'
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim sinyal kurir ke pembeli.'
+      );
+    } finally {
+      setSendingSignal(null);
+    }
+  };
+
   const handleCompleteDelivery = async () => {
     setActionError(null);
     if (!order) {
@@ -309,14 +423,25 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
     }
 
     setIsCompleting(true);
+    setUploadStatusText('Menyimpan foto...');
     try {
       // 1. Stop live GPS stream, release Wake Lock, and remove ephemeral RTDB node
       await stopTracking();
 
-      // 2. Upload strictly validated WebP to Cloudinary if configured, else lightweight WebP data URL
+      // 2. Upload strictly validated WebP to Cloudinary with 3x auto-retry, else compressed WebP fallback
       const finalProofUrl = await resolveDeliveryProofPhotoUrl(
         proofPreviewUrl,
-        proofWebpFile
+        proofWebpFile,
+        {
+          maxAttempts: 3,
+          onAttempt: (attempt) => {
+            setUploadStatusText(
+              attempt > 1
+                ? `Menyimpan foto... (${attempt}/3)`
+                : 'Menyimpan foto...'
+            );
+          },
+        }
       );
 
       // 3. Persist SELESAI + deliveryProofPhoto + completedAt + auto-increment loyalty stamp
@@ -328,6 +453,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
       console.error('Failed to complete courier delivery:', err);
       setActionError('Gagal menyelesaikan pesanan. Coba lagi.');
     } finally {
+      setUploadStatusText(null);
       setIsCompleting(false);
     }
   };
@@ -617,7 +743,7 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
               </div>
             </section>
 
-            {/* Step 1: Start Live GPS Tracking Button */}
+            {/* Step 1: Start Live GPS Tracking Button & Quick Courier Pro Controls */}
             {!isCompleted && (
               <section className="space-y-3">
                 <MotionButton
@@ -627,18 +753,62 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                   className="w-full h-14 rounded-2xl bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2.5 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer shadow-xs"
                 >
                   {isStarting ? (
-                    <Loader2 className="w-5 h-5 animate-spin" strokeWidth={1.5} />
+                    <Loader2 className="w-5 h-5 animate-spin" strokeWidth={1.75} />
                   ) : isTracking ? (
-                    <Radio className="w-5 h-5 text-[#6EE7B7]" strokeWidth={1.5} />
+                    <Radio className="w-5 h-5 text-[#6EE7B7]" strokeWidth={2} />
                   ) : (
-                    <Bike className="w-5 h-5" strokeWidth={1.5} />
+                    <Navigation className="w-5 h-5 text-emerald-300" strokeWidth={2} />
                   )}
                   <span>
                     {isTracking
                       ? 'Live GPS Sedang Berjalan...'
-                      : 'Mulai Antar (Aktifkan Live GPS)'}
+                      : 'Mulai Antar (GPS ON)'}
                   </span>
                 </MotionButton>
+
+                {normalizedStatus === 'KURIR_JALAN' && (
+                  <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-2.5 shadow-xs">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563]">
+                      Kabar Cepat ke Pembeli
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <MotionButton
+                        type="button"
+                        disabled={sendingSignal !== null}
+                        onClick={() => handleSendQuickSignal('DELAY_5M')}
+                        data-testid="courier-signal-delay-btn"
+                        className="h-12 px-3.5 rounded-xl bg-amber-50 border border-[#B45309]/35 text-xs font-semibold text-[#B45309] hover:bg-amber-100/80 transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+                      >
+                        {sendingSignal === 'DELAY_5M' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
+                        ) : (
+                          <CloudRain className="w-4 h-4 shrink-0" strokeWidth={2} />
+                        )}
+                        <span>Hujan / Macet (+5 mnt)</span>
+                      </MotionButton>
+
+                      <MotionButton
+                        type="button"
+                        disabled={sendingSignal !== null}
+                        onClick={() => handleSendQuickSignal('ARRIVED_GATE')}
+                        data-testid="courier-signal-gate-btn"
+                        className="h-12 px-3.5 rounded-xl bg-[#E6F2EE] border border-[#003D29]/30 text-xs font-semibold text-[#003D29] hover:bg-[#003D29] hover:text-white transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+                      >
+                        {sendingSignal === 'ARRIVED_GATE' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
+                        ) : (
+                          <BellRing className="w-4 h-4 shrink-0" strokeWidth={2} />
+                        )}
+                        <span>Kurir di Depan</span>
+                      </MotionButton>
+                    </div>
+                    {signalFeedback && (
+                      <p className="text-[11px] font-medium text-[#003D29] bg-[#E6F2EE]/75 rounded-lg px-3 py-1.5">
+                        {signalFeedback}
+                      </p>
+                    )}
+                  </div>
+                )}
               </section>
             )}
 
@@ -878,12 +1048,16 @@ function CourierModeContent({ orderCode }: CourierClientProps) {
                       {isCompleting ? (
                         <Loader2
                           className="w-4 h-4 animate-spin"
-                          strokeWidth={1.5}
+                          strokeWidth={1.75}
                         />
                       ) : (
                         <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
                       )}
-                      <span>Ya, Selesai</span>
+                      <span>
+                        {isCompleting
+                          ? uploadStatusText || 'Menyimpan foto...'
+                          : 'Ya, Selesai'}
+                      </span>
                     </MotionButton>
                   </div>
                 </div>
