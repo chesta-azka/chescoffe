@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   AlertTriangle,
   BellRing,
@@ -307,7 +308,7 @@ export function TrackOrderClient({ orderCode }: TrackOrderClientProps) {
     DEFAULT_STORE_SETTINGS.admin_whatsapp ?? '6281200000000'
   );
   const [pickupGate, setPickupGate] = useState(DEFAULT_PICKUP_GATE);
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedAmount, setCopiedAmount] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);

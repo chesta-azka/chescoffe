@@ -42,6 +42,26 @@ const COMPLEMENTARY_GALLERY_IMAGES = [
   '/images/coffee-cold-brew.jpg',
 ];
 
+/**
+ * Strips all non-digit characters so numeric text inputs (type="text" inputMode="numeric")
+ * keep raw digit strings cleanly without cursor jumps.
+ */
+export function sanitizeNumericDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
+/**
+ * Parses a raw digit string into a free non-negative integer price (>= 0).
+ * Returns null if blank, negative, NaN, or exceeds Rp 100.000.000.
+ */
+export function parseFreePriceString(raw: string): number | null {
+  const cleaned = sanitizeNumericDigits(raw);
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0 || num > 100_000_000) return null;
+  return Math.round(num);
+}
+
 function isValidImagePath(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > 500) return false;
@@ -324,7 +344,7 @@ export function stripProductHpp(
     slug: product.slug ?? product.id,
     description: product.description ?? '',
     category,
-    base_price: lowestPrice > 0 ? lowestPrice : basePrice,
+    base_price: lowestPrice,
     image_url: images[0],
     images,
     variants,
@@ -557,16 +577,13 @@ export function parseAdminVariantsPayload(
   };
 
   const totalStock = publicVariants.reduce((sum, v) => sum + v.stock, 0);
-  const activeWithPrice = publicVariants.filter(
-    (v) => v.isAvailable && v.stock > 0 && v.price > 0
+  const activeVariants = publicVariants.filter(
+    (v) => v.isAvailable && v.stock > 0 && v.price >= 0
   );
-  const nonZeroPrices = publicVariants.filter((v) => v.price > 0);
   const lowestAvailablePrice =
-    activeWithPrice.length > 0
-      ? Math.min(...activeWithPrice.map((v) => v.price))
-      : nonZeroPrices.length > 0
-        ? Math.min(...nonZeroPrices.map((v) => v.price))
-        : 0;
+    activeVariants.length > 0
+      ? Math.min(...activeVariants.map((v) => v.price))
+      : Math.min(...publicVariants.map((v) => v.price));
 
   return {
     ok: true,

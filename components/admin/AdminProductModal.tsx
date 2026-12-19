@@ -33,6 +33,8 @@ import {
   calculateDiscountPercent,
   calculateVariantMargin,
   normalizeProductImages,
+  parseFreePriceString,
+  sanitizeNumericDigits,
   VARIANT_IDS,
   VARIANT_META,
 } from '@/lib/product-variants';
@@ -286,29 +288,30 @@ export function AdminProductModal({
     for (const vid of VARIANT_IDS) {
       const draft = variantsDraft[vid];
       const meta = VARIANT_META[vid];
-      const price = Number(draft.price);
-      const hpp = Number(draft.hpp);
-      const stock = Number(draft.stock);
+      const price = parseFreePriceString(draft.price);
+      const hpp =
+        draft.hpp.trim() === '' ? 0 : parseFreePriceString(draft.hpp);
+      const stock =
+        draft.stock.trim() === '' ? 0 : parseFreePriceString(draft.stock);
       const compareAtRaw = draft.compareAtPrice.trim()
-        ? Number(draft.compareAtPrice)
+        ? parseFreePriceString(draft.compareAtPrice)
         : null;
 
-      if (!Number.isFinite(price) || price < 0 || price > 10000000) {
-        setFormError(`Harga jual varian ${meta.shortLabel} tidak valid.`);
+      if (price === null || price < 0 || price > 10000000) {
+        setFormError(
+          `Harga jual varian ${meta.shortLabel} wajib berupa angka mulai dari 0.`
+        );
         return;
       }
 
-      if (!Number.isFinite(hpp) || hpp < 0 || hpp > 10000000) {
-        setFormError(`Harga modal (HPP) varian ${meta.shortLabel} tidak valid.`);
+      if (hpp === null || hpp < 0 || hpp > 10000000) {
+        setFormError(
+          `Harga modal (HPP) varian ${meta.shortLabel} wajib berupa angka mulai dari 0.`
+        );
         return;
       }
 
-      if (
-        !Number.isFinite(stock) ||
-        !Number.isInteger(stock) ||
-        stock < 0 ||
-        stock > MAX_PRODUCT_STOCK
-      ) {
+      if (stock === null || stock < 0 || stock > MAX_PRODUCT_STOCK) {
         setFormError(
           `Stok varian ${meta.shortLabel} harus bilangan bulat 0–${MAX_PRODUCT_STOCK}.`
         );
@@ -316,36 +319,30 @@ export function AdminProductModal({
       }
 
       if (
-        compareAtRaw !== null &&
-        (!Number.isFinite(compareAtRaw) ||
-          compareAtRaw < 0 ||
-          compareAtRaw > 10000000)
+        draft.compareAtPrice.trim() !== '' &&
+        (compareAtRaw === null || compareAtRaw < 0 || compareAtRaw > 10000000)
       ) {
         setFormError(`Harga coret varian ${meta.shortLabel} tidak valid.`);
         return;
       }
 
-      const roundedPrice = Math.round(price);
-      const roundedStock = Math.round(stock);
       const compareAtPrice =
-        compareAtRaw !== null && Math.round(compareAtRaw) > roundedPrice
-          ? Math.round(compareAtRaw)
-          : null;
+        compareAtRaw !== null && compareAtRaw > price ? compareAtRaw : null;
 
       builtVariants.push({
         id: vid,
         type: meta.type,
         label: draft.label.trim() || meta.defaultLabel,
-        price: roundedPrice,
+        price,
         compareAtPrice,
-        hpp: Math.round(hpp),
-        stock: roundedStock,
-        isAvailable: draft.isAvailable && roundedStock > 0,
+        hpp,
+        stock,
+        isAvailable: draft.isAvailable && stock > 0,
       });
     }
 
     const activeVariants = builtVariants.filter(
-      (v) => v.isAvailable && v.stock > 0 && v.price > 0
+      (v) => v.isAvailable && v.stock > 0 && v.price >= 0
     );
     const totalStock = builtVariants.reduce((sum, v) => sum + v.stock, 0);
     const lowestPrice =
@@ -375,9 +372,9 @@ export function AdminProductModal({
       onClose();
     } catch (err) {
       setFormError(
-        err instanceof Error
+        err instanceof Error && err.message.trim()
           ? err.message
-          : 'Gagal menyimpan menu ke server.'
+          : 'Gagal menyimpan menu ke server/Firestore. Periksa koneksi dan coba lagi.'
       );
     } finally {
       setIsSaving(false);
@@ -414,7 +411,7 @@ export function AdminProductModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="p-5 space-y-4">
           <input
             ref={fileInputRef}
             type="file"
@@ -722,36 +719,48 @@ export function AdminProductModal({
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       <div>
-                        <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                        <label
+                          htmlFor={`variant-hpp-${vid}`}
+                          className="block text-[11px] font-medium text-[#4B5563] mb-1"
+                        >
                           Harga Modal (HPP)
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          step={500}
-                          required
+                          id={`variant-hpp-${vid}`}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
                           value={draft.hpp}
                           onChange={(e) =>
-                            updateVariantField(vid, 'hpp', e.target.value)
+                            updateVariantField(
+                              vid,
+                              'hpp',
+                              sanitizeNumericDigits(e.target.value)
+                            )
                           }
+                          placeholder="0"
                           className="w-full h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                        <label
+                          htmlFor={`variant-compare-${vid}`}
+                          className="block text-[11px] font-medium text-[#4B5563] mb-1"
+                        >
                           Harga Coret (Ops.)
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          step={500}
+                          id={`variant-compare-${vid}`}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
                           value={draft.compareAtPrice}
                           onChange={(e) =>
                             updateVariantField(
                               vid,
                               'compareAtPrice',
-                              e.target.value
+                              sanitizeNumericDigits(e.target.value)
                             )
                           }
                           placeholder="Kosong"
@@ -760,36 +769,52 @@ export function AdminProductModal({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-[#0A1410] mb-1">
+                        <label
+                          htmlFor={`variant-price-${vid}`}
+                          className="block text-[11px] font-medium text-[#0A1410] mb-1"
+                        >
                           Harga Jual (Rp) *
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          step={500}
-                          required
+                          id={`variant-price-${vid}`}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          data-testid={`variant-price-input-${vid}`}
                           value={draft.price}
                           onChange={(e) =>
-                            updateVariantField(vid, 'price', e.target.value)
+                            updateVariantField(
+                              vid,
+                              'price',
+                              sanitizeNumericDigits(e.target.value)
+                            )
                           }
+                          placeholder="Contoh: 12000 atau 0"
                           className="w-full h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums font-semibold text-[#0A1410] focus:outline-none focus:border-[#003D29]"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-[#0A1410] mb-1">
+                        <label
+                          htmlFor={`variant-stock-${vid}`}
+                          className="block text-[11px] font-medium text-[#0A1410] mb-1"
+                        >
                           Stok *
                         </label>
                         <input
-                          type="number"
-                          min={0}
-                          max={MAX_PRODUCT_STOCK}
-                          step={1}
-                          required
+                          id={`variant-stock-${vid}`}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
                           value={draft.stock}
                           onChange={(e) =>
-                            updateVariantField(vid, 'stock', e.target.value)
+                            updateVariantField(
+                              vid,
+                              'stock',
+                              sanitizeNumericDigits(e.target.value)
+                            )
                           }
+                          placeholder="0"
                           className="w-full h-9 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
                         />
                       </div>
@@ -812,11 +837,14 @@ export function AdminProductModal({
                 </label>
                 <input
                   id="product-sort-order"
-                  type="number"
-                  min={0}
-                  max={10000}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
                   value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value)}
+                  onChange={(e) =>
+                    setSortOrder(sanitizeNumericDigits(e.target.value))
+                  }
+                  placeholder="1"
                   className="w-full h-10 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
                 />
               </div>
@@ -882,11 +910,12 @@ export function AdminProductModal({
           {formError && (
             <div
               role="alert"
-              className="bg-white border border-[#B91C1C]/35 rounded-xl p-3 text-xs text-[#B91C1C] flex items-start gap-2"
+              data-testid="product-modal-error"
+              className="bg-red-50 border border-[#B91C1C]/35 rounded-xl p-3.5 text-xs font-medium text-[#B91C1C] flex items-start gap-2.5"
             >
               <AlertCircle
                 className="w-4 h-4 shrink-0 mt-0.5"
-                strokeWidth={1.5}
+                strokeWidth={2}
               />
               <span>{formError}</span>
             </div>
@@ -896,19 +925,27 @@ export function AdminProductModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-medium text-[#0A1410] hover:border-[#003D29]/40 transition-colors"
+              disabled={isSaving}
+              className="flex-1 h-11 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#0A1410] hover:border-[#003D29]/40 transition-colors cursor-pointer disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={isSaving || uploadingIndex !== null}
-              className="flex-1 h-11 rounded-xl bg-[#003D29] text-white text-xs font-medium hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+              data-testid="product-modal-submit-btn"
+              className="flex-1 h-11 rounded-xl bg-[#003D29] text-white text-xs font-semibold hover:bg-[#002B1D] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isSaving && (
-                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
+                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
               )}
-              <span>{initialProduct ? 'Simpan Perubahan' : 'Tambah Menu'}</span>
+              <span>
+                {isSaving
+                  ? 'Menyimpan Menu...'
+                  : initialProduct
+                    ? 'Simpan Menu'
+                    : 'Simpan Menu'}
+              </span>
             </button>
           </div>
         </form>

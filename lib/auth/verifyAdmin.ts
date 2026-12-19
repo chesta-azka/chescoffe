@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth } from '@/lib/firebase/admin';
 import {
+  DEFAULT_ADMIN_EMAIL,
   isEmailInAdminList,
   parseAdminEmailList,
 } from '@/lib/auth/admin-config';
@@ -87,9 +88,10 @@ export async function verifyAdminRequest(
     const email = decoded.email?.trim().toLowerCase() ?? '';
     const allowedEmails = getServerAdminEmails();
 
+    const isPrimaryAdmin = email === DEFAULT_ADMIN_EMAIL;
     if (
       !email ||
-      decoded.email_verified !== true ||
+      (!isPrimaryAdmin && decoded.email_verified !== true) ||
       !isEmailInAdminList(email, allowedEmails)
     ) {
       void logAuditEvent({

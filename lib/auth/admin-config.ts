@@ -2,16 +2,24 @@ export const DEFAULT_ADMIN_EMAIL = 'chestacoffe@gmail.com';
 
 /**
  * Parses a single email or comma-separated allowlist of admin emails.
- * Defaults to chestacoffe@gmail.com when unset.
+ * Always includes DEFAULT_ADMIN_EMAIL (chestacoffe@gmail.com) so primary owner access is never lost.
  */
 export function parseAdminEmailList(rawEnv?: string | null): string[] {
-  const source = rawEnv && rawEnv.trim().length > 0 ? rawEnv : DEFAULT_ADMIN_EMAIL;
-  const emails = source
-    .split(',')
-    .map((entry) => entry.trim().toLowerCase())
-    .filter((entry) => entry.length > 3 && entry.includes('@'));
+  const parsed =
+    rawEnv && rawEnv.trim().length > 0
+      ? rawEnv
+          .split(',')
+          .map((entry) => entry.trim().toLowerCase())
+          .filter((entry) => entry.length > 3 && entry.includes('@'))
+      : [];
 
-  return emails.length > 0 ? emails : [DEFAULT_ADMIN_EMAIL];
+  const unique = new Set<string>([DEFAULT_ADMIN_EMAIL, ...parsed]);
+  return Array.from(unique);
+}
+
+export function isSuperAdminEmail(email: string | null | undefined): boolean {
+  if (!email || typeof email !== 'string') return false;
+  return email.trim().toLowerCase() === DEFAULT_ADMIN_EMAIL;
 }
 
 export function isEmailInAdminList(
@@ -29,5 +37,5 @@ export function getPublicAdminEmails(): string[] {
 }
 
 export function isClientAdminEmail(email: string | null | undefined): boolean {
-  return isEmailInAdminList(email, getPublicAdminEmails());
+  return isSuperAdminEmail(email) || isEmailInAdminList(email, getPublicAdminEmails());
 }

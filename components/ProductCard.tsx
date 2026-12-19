@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import Image from 'next/image';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { Coffee, Minus, Plus } from 'lucide-react';
 import type { Product } from '@/types';
 import { useCart } from '@/context/CartContext';
@@ -34,7 +35,7 @@ export function ProductCard({
   isStoreClosed = false,
   compact = false,
 }: ProductCardProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { items, isHydrated, updateQuantity } = useCart();
   const [imgError, setImgError] = useState(false);
 

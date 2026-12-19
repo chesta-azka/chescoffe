@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   ArrowRight,
   Bike,
@@ -98,7 +99,7 @@ const SIZE_FILTER_PILLS = [
 
 export function LandingClient() {
   const router = useRouter();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { products, storeSettings, isLoading } = useStoreCatalog();
   const { storeMode } = useStoreStatus();
   const { items: cartItems, isHydrated: cartHydrated, addItem, updateQuantity } =

@@ -121,7 +121,7 @@ export function Footer({ storeSettings }: FooterProps) {
 
         <div className="mt-12 pt-6 border-t border-[#E5E7EB] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[#4B5563]">
           <p>
-            © {new Date().getFullYear()} Chescoffe Sukamulya. Semua hak cipta dilindungi.
+            © 2026 Chescoffe Sukamulya. Semua hak cipta dilindungi.
           </p>
           <p className="font-mono tabular-nums text-[11px]">
             Sukamulya, Rumpin · Cisauk

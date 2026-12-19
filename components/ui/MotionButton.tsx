@@ -2,7 +2,8 @@
 
 import React from 'react';
 import Link, { type LinkProps } from 'next/link';
-import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
+import { motion, type HTMLMotionProps } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { BUTTON_HOVER_TRANSITION, RESPONSIVE_SPRING } from '@/lib/motion';
 
 export interface MotionButtonProps
@@ -24,7 +25,7 @@ export const MotionButton = React.forwardRef<
   },
   ref
 ) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   return (
     <motion.button
@@ -66,7 +67,7 @@ export function MotionLink({
   children,
   ...props
 }: MotionLinkProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   return (
     <MotionNextLink

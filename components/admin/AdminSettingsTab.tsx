@@ -4,7 +4,9 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   Bike,
+  Bot,
   Check,
+  ChevronRight,
   Loader2,
   MapPin,
   Power,
@@ -46,6 +48,7 @@ interface AdminSettingsTabProps {
   summary: TodayAdminSummary;
   onChangeStoreMode: (nextMode: StoreMode) => Promise<void>;
   onSaveSettings: (partial: AdminStoreSettingsUpdate) => Promise<void>;
+  onOpenWaBotTab?: () => void;
 }
 
 export function AdminSettingsTab({
@@ -53,6 +56,7 @@ export function AdminSettingsTab({
   summary,
   onChangeStoreMode,
   onSaveSettings,
+  onOpenWaBotTab,
 }: AdminSettingsTabProps) {
   const [baseFeeInput, setBaseFeeInput] = useState(
     String(settings.delivery_base_fee)
@@ -484,7 +488,7 @@ export function AdminSettingsTab({
                   htmlFor="setting-wa-admin"
                   className="block text-xs font-medium text-[#0A1410] mb-1"
                 >
-                  Nomor WhatsApp Admin
+                  Nomor Admin (Penerima Notif &amp; CS)
                 </label>
                 <input
                   id="setting-wa-admin"
@@ -495,8 +499,19 @@ export function AdminSettingsTab({
                   className="w-full h-10 px-3 rounded-lg bg-[#F5F7F6] border border-[#E5E7EB] text-sm font-mono tabular-nums text-[#0A1410] focus:outline-none focus:border-[#003D29]"
                 />
                 <p className="mt-1 text-[11px] text-[#4B5563]">
-                  Dipakai juga untuk tombol 1-klik WA &ldquo;Saya Sudah di Gerbang&rdquo;.
+                  Nomor HP pemilik/kasir yang menerima notifikasi pesanan &amp; chat pembeli (bukan nomor mesin Bot WA).
                 </p>
+                {onOpenWaBotTab && (
+                  <button
+                    type="button"
+                    onClick={onOpenWaBotTab}
+                    className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#003D29] hover:underline cursor-pointer"
+                  >
+                    <Bot className="w-3.5 h-3.5" strokeWidth={2} />
+                    <span>Kelola Koneksi Nomor Bot WA (Pairing Code)</span>
+                    <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                )}
               </div>
 
               <div>

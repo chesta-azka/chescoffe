@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { animate, useReducedMotion } from 'framer-motion';
+import { animate } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { CHESCOFFE_EASE } from '@/lib/motion';
 import { formatRollingDisplay } from '@/lib/rolling-number';
 
@@ -26,7 +27,7 @@ export function RollingNumber({
   formatter,
   className = '',
 }: RollingNumberProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const safeTarget = Number.isFinite(value) ? value : 0;
   const [displayValue, setDisplayValue] = useState<number>(safeTarget);
   const prevValueRef = useRef<number>(safeTarget);

@@ -7,10 +7,19 @@ export default function nextConfig(phase: string): NextConfig {
   return {
     distDir: isDev ? '.next-dev' : '.next',
     reactStrictMode: true,
+    onDemandEntries: {
+      maxInactiveAge: 25 * 1000,
+      pagesBufferLength: 2,
+    },
     experimental: {
-      webpackMemoryOptimizations: true,
-      webpackBuildWorker: true,
-      cpus: 1,
+      optimizePackageImports: ['lucide-react', 'framer-motion'],
+      ...(!isDev
+        ? {
+            webpackMemoryOptimizations: true,
+            webpackBuildWorker: true,
+            cpus: 1,
+          }
+        : {}),
     },
     productionBrowserSourceMaps: false,
     serverExternalPackages: ['firebase-admin'],
@@ -73,14 +82,18 @@ export default function nextConfig(phase: string): NextConfig {
       ],
     },
     output: 'standalone',
-    webpack: (config, { dev }) => {
-      if (dev && process.env.DISABLE_HMR === 'true') {
-        config.watchOptions = {
-          ignored: /.*/,
-        };
-      }
-      return config;
-    },
+    ...(!process.env.TURBOPACK
+      ? {
+          webpack: (config, { dev }) => {
+            if (dev && process.env.DISABLE_HMR === 'true') {
+              config.watchOptions = {
+                ignored: /.*/,
+              };
+            }
+            return config;
+          },
+        }
+      : {}),
     async headers() {
       const securityHeaders = [
         {

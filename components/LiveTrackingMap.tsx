@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   AlertTriangle,
   BellRing,
@@ -115,7 +116,7 @@ export function LiveTrackingMap({
   heightClassName,
   onTelemetryChange,
 }: LiveTrackingMapProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const [courierState, setCourierState] = useState<LiveCourierState | null>(
     null
   );

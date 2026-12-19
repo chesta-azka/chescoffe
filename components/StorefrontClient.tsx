@@ -361,7 +361,7 @@ export function StorefrontClient() {
 
       <footer className="px-4 py-6 pb-24 md:pb-6 border-t border-black/5 text-center">
         <p className="text-[11px] text-[#4B5563]">
-          © {new Date().getFullYear()} {storeSettings.store_name}. Roasted fresh
+          © 2026 {storeSettings.store_name}. Roasted fresh
           locally.
         </p>
       </footer>

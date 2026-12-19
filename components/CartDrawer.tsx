@@ -4,7 +4,8 @@ import React, { useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Image from 'next/image';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   ArrowRight,
   Clock,
@@ -33,7 +34,7 @@ import { RollingNumber } from '@/components/ui/RollingNumber';
 import { FreeShippingProgressBar } from '@/components/FreeShippingProgressBar';
 
 export function CartDrawer() {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { isCartOpen, closeCart } = useUI();
   const {
     items,

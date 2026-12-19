@@ -11,7 +11,8 @@ import {
   ShoppingBag,
   User,
 } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
 import { formatRupiah } from '@/lib/cart-utils';
@@ -37,7 +38,7 @@ const HIDDEN_PREFIXES = [
 
 export function MobileBottomBar() {
   const pathname = usePathname() || '/';
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { itemCount, subtotal, isHydrated } = useCart();
   const { openCart, isCustomizeSheetOpen } = useUI();
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);

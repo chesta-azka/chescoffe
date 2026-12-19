@@ -533,7 +533,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authError,
       isEmailVerified,
       isMember: Boolean(user && isEmailVerified),
-      isAdmin: Boolean(user && isEmailVerified && isClientAdminEmail(user.email)),
+      isAdmin: Boolean(user && isClientAdminEmail(user.email)),
       isFirebaseConnected: isFirebaseConfigured,
       signInWithGoogle,
       switchGoogleAccount,

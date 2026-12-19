@@ -4,9 +4,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   motion,
   useMotionValue,
-  useReducedMotion,
   useTransform,
 } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { Check, ChevronRight, Loader2 } from 'lucide-react';
 import { RESPONSIVE_SPRING } from '@/lib/motion';
 
@@ -41,7 +41,7 @@ export function SlideToConfirm({
   testId,
   className = '',
 }: SlideToConfirmProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [maxDragX, setMaxDragX] = useState(220);
   const [internalConfirmed, setInternalConfirmed] = useState(false);

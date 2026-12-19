@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   ArrowRight,
   Coffee,
@@ -46,7 +47,7 @@ export function CartCheckoutSheet({
   storeSettings,
 }: CartCheckoutSheetProps) {
   const router = useRouter();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { user, isMember, isSigningIn, signInWithGoogle } = useAuth();
   const {
     items,

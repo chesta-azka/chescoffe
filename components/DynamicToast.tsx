@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useUI } from '@/context/UIContext';
 import {
@@ -11,7 +12,7 @@ import {
 } from '@/lib/motion';
 
 export function DynamicToast() {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { toast, dismissToast } = useUI();
 
   return (

@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { LayoutGroup, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { RESPONSIVE_SPRING } from '@/lib/motion';
 import type { ProductCategory } from '@/types';
 
@@ -20,7 +21,7 @@ export function CategoryBar({
   onSelectCategory,
   counts,
 }: CategoryBarProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   return (
     <LayoutGroup id="category-bar">

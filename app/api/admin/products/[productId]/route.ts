@@ -13,6 +13,7 @@ import {
 import type { Product, ProductCategory, ProductVariant } from '@/types';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const PRODUCT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_CATEGORIES: ReadonlySet<ProductCategory> = new Set([

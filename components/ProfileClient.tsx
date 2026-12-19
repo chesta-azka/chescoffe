@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
+  Bike,
   Camera,
   CheckCircle2,
   ChevronRight,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   User as UserIcon,
   X,
@@ -549,6 +551,56 @@ export function ProfileClient() {
         </section>
       ) : (
         <div className="space-y-6">
+          {user?.email?.trim().toLowerCase() === 'chestacoffe@gmail.com' && (
+            <section
+              aria-labelledby="profile-admin-shortcuts-heading"
+              data-testid="profile-admin-access-card"
+              className="rounded-[24px] bg-white/85 backdrop-blur-md border border-[#003D29]/15 p-5 shadow-[0_10px_28px_rgba(0,61,41,0.08)] space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-[#003D29] text-white flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(0,61,41,0.25)]">
+                    <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium tracking-wide uppercase text-[#003D29]">
+                      Akun Pemilik &amp; Admin
+                    </p>
+                    <h2
+                      id="profile-admin-shortcuts-heading"
+                      className="text-base tracking-tight font-bold leading-tight text-[#0A1410]"
+                    >
+                      Akses Cepat Operasional Chescoffe
+                    </h2>
+                    <p className="mt-0.5 text-xs font-medium tracking-wide text-neutral-500 truncate">
+                      {user.email}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <MotionLink
+                  href="/admin"
+                  data-testid="profile-open-admin-btn"
+                  className="h-12 px-4 rounded-[18px] bg-[#003D29] text-white text-sm font-semibold hover:bg-[#002B1D] transition-colors inline-flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(0,61,41,0.22)]"
+                >
+                  <ShieldCheck className="w-4 h-4 shrink-0" strokeWidth={2} />
+                  <span>Buka Dashboard Admin</span>
+                </MotionLink>
+
+                <MotionLink
+                  href="/courier"
+                  data-testid="profile-open-courier-btn"
+                  className="h-12 px-4 rounded-[18px] bg-[#E6F2EE] border border-[#003D29]/15 text-[#003D29] text-sm font-semibold hover:bg-[#D5EAE2] transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <Bike className="w-4 h-4 shrink-0" strokeWidth={2} />
+                  <span>Halaman Kurir</span>
+                </MotionLink>
+              </div>
+            </section>
+          )}
+
           {!isEmailVerified && (
             <div className="rounded-[22px] bg-[#E6F2EE] border border-[#003D29]/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-[#002B1D] leading-relaxed">

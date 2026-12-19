@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
+import { LayoutGroup, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   Bike,
   Clock,
@@ -80,7 +81,7 @@ const SIZE_FILTER_OPTIONS: Array<{ id: SizeFilterParam; label: string }> = [
 export function MenuCatalogClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const sizeParam = normalizeSizeParam(searchParams.get('size'));
   const queryParam = (searchParams.get('q') || '').trim();
 

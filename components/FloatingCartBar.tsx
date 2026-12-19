@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { ChevronUp, ShoppingBag } from 'lucide-react';
 import { useCart } from '@/context/CartContext';
 import { useUI } from '@/context/UIContext';
@@ -16,7 +17,7 @@ import { MotionButton } from '@/components/ui/MotionButton';
 import { RollingNumber } from '@/components/ui/RollingNumber';
 
 export function FloatingCartBar() {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const {
     itemCount,
     subtotal,

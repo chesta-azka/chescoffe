@@ -5,7 +5,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import * as THREE from 'three';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import { Crosshair } from 'lucide-react';
 import {
   MapContainer,
@@ -241,7 +242,7 @@ function MapboxLiveTrackingCanvas({
   token: string;
   onFallback: () => void;
 }) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import('mapbox-gl').Map | null>(null);
   const mapboxglRef = useRef<typeof import('mapbox-gl').default | null>(null);
@@ -889,7 +890,7 @@ function SmoothLeafletCourierMarker({
   customerCoords: Coordinates;
   onFrameCoords?: (coords: Coordinates) => void;
 }) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const markerRef = useRef<L.Marker | null>(null);
   const currentCoordsRef = useRef<Coordinates>(targetCoords);
   const currentBearingRef = useRef<number>(
@@ -1063,7 +1064,7 @@ function LeafletLiveTrackingCanvas({
   phase = 0,
   heightClassName = 'h-[360px] lg:h-[480px]',
 }: LiveTrackingMapCanvasProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const [autoFollow, setAutoFollow] = useState(true);
 
   const outletIcon = useMemo(

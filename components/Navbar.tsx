@@ -7,8 +7,8 @@ import {
   AnimatePresence,
   LayoutGroup,
   motion,
-  useReducedMotion,
 } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   Bike,
   ChevronDown,
@@ -120,7 +120,7 @@ export function Navbar({ isOpen, openHour, closeHour }: NavbarProps) {
 
   const avatarSrc = userProfile?.photoURL || user?.photoURL || null;
 
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   const navItems: Array<{ href: string; label: string; active: boolean }> = [
     { href: '/', label: 'Beranda', active: pathname === '/' },

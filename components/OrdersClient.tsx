@@ -8,8 +8,8 @@ import {
   AnimatePresence,
   LayoutGroup,
   motion,
-  useReducedMotion,
 } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   ArrowRight,
   Clock,
@@ -151,7 +151,7 @@ function getOrderStatusBadge(order: {
 
 export function OrdersClient() {
   const router = useRouter();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
   const { user, authReady, getIdToken } = useAuth();
   const { addItem } = useCart();
   const { products } = useStoreCatalog();

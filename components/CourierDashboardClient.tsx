@@ -7,8 +7,8 @@ import {
   AnimatePresence,
   LayoutGroup,
   motion,
-  useReducedMotion,
 } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   AlertCircle,
   ArrowLeft,
@@ -111,7 +111,7 @@ const DELIVERY_QUEUE_STATUSES = new Set([
 function CourierDashboardContent() {
   const { getIdToken } = useAuth();
   const { showToast } = useUI();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   const [isOnlineShift, setIsOnlineShift] = useState(true);
   const [activeTab, setActiveTab] = useState<CourierTab>('active');

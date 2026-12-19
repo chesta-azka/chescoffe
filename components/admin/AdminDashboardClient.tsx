@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Bell,
   BellRing,
+  Bot,
   CheckCircle2,
   ClipboardList,
   Coffee,
@@ -116,6 +117,7 @@ type AdminTab =
   | 'banners'
   | 'profit'
   | 'reviews'
+  | 'wa_bot'
   | 'settings';
 
 const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
@@ -143,9 +145,13 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
     title: 'Ulasan Pembeli',
     subtitle: 'Pantau rating pelanggan terverifikasi & moderasi komentar.',
   },
+  wa_bot: {
+    title: 'Bot WA (Pairing Code)',
+    subtitle: 'Kelola koneksi nomor mesin Bot WA, 8 digit Pairing Code, status RAM, & reset sesi.',
+  },
   settings: {
     title: 'Pengaturan Toko',
-    subtitle: 'Saklar buka/tutup kedai, titik pick-up gerbang, promo order pertama, & ongkir.',
+    subtitle: 'Saklar buka/tutup kedai, Nomor Admin penerima notif, pick-up gerbang, & ongkir.',
   },
 };
 
@@ -1472,6 +1478,22 @@ function AdminDashboardContent() {
 
           <button
             type="button"
+            onClick={() => setActiveTab('wa_bot')}
+            data-testid="admin-nav-wa-bot"
+            className={`w-full h-11 px-3.5 rounded-xl text-xs font-medium transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+              activeTab === 'wa_bot'
+                ? 'bg-[#003D29] text-white'
+                : 'text-[#4B5563] hover:text-[#0A1410] hover:bg-[#F5F7F6]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Bot className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">Bot WA</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('settings')}
             className={`w-full h-11 px-3.5 rounded-xl text-xs font-medium transition-colors flex items-center justify-between gap-2 cursor-pointer ${
               activeTab === 'settings'
@@ -1480,7 +1502,7 @@ function AdminDashboardContent() {
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
-              <Settings className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+              <Settings className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               <span className="truncate">Pengaturan Toko</span>
             </span>
           </button>
@@ -1913,24 +1935,21 @@ function AdminDashboardContent() {
           )}
 
           {activeTab === 'orders' && (
-            <div className="space-y-4">
-              <WaBotCard />
-              <AdminOrdersTab
-                orders={orders}
-                isLoading={ordersLoading}
-                isRefreshing={ordersRefreshing}
-                updatingOrderId={updatingOrderId}
-                sendingSignalOrderCode={sendingSignalOrderCode}
-                blacklistingOrderId={blacklistingOrderId}
-                activeGpsOrderCode={activeGpsOrderCode}
-                wakeLockActive={wakeLockActive}
-                onUpdateStatus={handleUpdateOrderStatus}
-                onCourierSignal={handleCourierSignal}
-                onBlacklistCod={handleBlacklistCod}
-                onRefreshOrders={() => fetchOrdersFromApi(true)}
-                onOpenManualOrder={() => setManualOrderOpen(true)}
-              />
-            </div>
+            <AdminOrdersTab
+              orders={orders}
+              isLoading={ordersLoading}
+              isRefreshing={ordersRefreshing}
+              updatingOrderId={updatingOrderId}
+              sendingSignalOrderCode={sendingSignalOrderCode}
+              blacklistingOrderId={blacklistingOrderId}
+              activeGpsOrderCode={activeGpsOrderCode}
+              wakeLockActive={wakeLockActive}
+              onUpdateStatus={handleUpdateOrderStatus}
+              onCourierSignal={handleCourierSignal}
+              onBlacklistCod={handleBlacklistCod}
+              onRefreshOrders={() => fetchOrdersFromApi(true)}
+              onOpenManualOrder={() => setManualOrderOpen(true)}
+            />
           )}
 
           {activeTab === 'menu' && (
@@ -1983,33 +2002,48 @@ function AdminDashboardContent() {
             </div>
           )}
 
-          {(activeTab === 'settings' || activeTab === 'reviews') && (
+          {(activeTab === 'settings' ||
+            activeTab === 'wa_bot' ||
+            activeTab === 'reviews') && (
             <div className="space-y-4">
               <div className="lg:hidden inline-flex items-center p-1 rounded-xl bg-white border border-black/5 shadow-xs">
                 <button
                   type="button"
                   onClick={() => setActiveTab('settings')}
-                  className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     activeTab === 'settings'
                       ? 'bg-[#003D29] text-white'
                       : 'text-[#4B5563]'
                   }`}
                 >
-                  Pengaturan Toko
+                  Pengaturan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('wa_bot')}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'wa_bot'
+                      ? 'bg-[#003D29] text-white'
+                      : 'text-[#4B5563]'
+                  }`}
+                >
+                  Bot WA
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('reviews')}
-                  className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                     activeTab === 'reviews'
                       ? 'bg-[#003D29] text-white'
                       : 'text-[#4B5563]'
                   }`}
                 >
-                  Ulasan Pembeli
+                  Ulasan
                 </button>
               </div>
-              {activeTab === 'reviews' ? (
+              {activeTab === 'wa_bot' ? (
+                <WaBotCard />
+              ) : activeTab === 'reviews' ? (
                 <AdminReviewsTab />
               ) : (
                 <AdminSettingsTab
@@ -2018,6 +2052,7 @@ function AdminDashboardContent() {
                   summary={todaySummary}
                   onChangeStoreMode={handleChangeStoreMode}
                   onSaveSettings={handleSaveStoreSettings}
+                  onOpenWaBotTab={() => setActiveTab('wa_bot')}
                 />
               )}
             </div>
@@ -2115,7 +2150,9 @@ function AdminDashboardContent() {
             type="button"
             onClick={() => setActiveTab('settings')}
             className={`min-h-[44px] rounded-full text-[10px] transition-colors flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              activeTab === 'settings' || activeTab === 'reviews'
+              activeTab === 'settings' ||
+              activeTab === 'wa_bot' ||
+              activeTab === 'reviews'
                 ? 'bg-[#003D29] text-white font-semibold shadow-xs'
                 : 'text-[#4B5563] hover:text-[#0A1410] font-medium'
             }`}

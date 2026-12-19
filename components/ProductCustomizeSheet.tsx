@@ -7,8 +7,8 @@ import {
   AnimatePresence,
   motion,
   useDragControls,
-  useReducedMotion,
 } from 'framer-motion';
+import { useSafeReducedMotion } from '@/hooks/useSafeReducedMotion';
 import {
   Check,
   ChevronLeft,
@@ -259,7 +259,7 @@ function ProductCustomizeForm({
   };
 
   const dragControls = useDragControls();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useSafeReducedMotion();
 
   return (
     <div
